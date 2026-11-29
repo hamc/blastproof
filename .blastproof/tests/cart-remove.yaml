@@ -1,0 +1,11 @@
+summary: Removing an item from the cart asks first, and only a confirmation removes it
+priority: P1
+tags: [cart, dialog]
+routes: ["/cart"]
+steps:
+  - add the Mechanical Keyboard to the cart
+  - navigate to the cart page
+  - click Remove on the Mechanical Keyboard and cancel the confirmation dialog
+  - verify the Mechanical Keyboard is still in the cart
+  - click Remove on the Mechanical Keyboard and accept the confirmation dialog
+  - verify the cart is empty

@@ -253,5 +253,20 @@
         "replace": "var copy = link.cloneNode(true);\n      if (copy.textContent === 'Cart') copy.setAttribute('href', 'index.html');\n      item.appendChild(copy);"
       }
     ]
+  },
+  {
+    "id": "remove-ignores-cancel",
+    "class": "subtle",
+    "incident": "answer-native-dialogs: a confirm answered by nobody, so a removal could not be told from a cancellation",
+    "test": ".blastproof/tests/cart-remove.yaml",
+    "step": "verify the Mechanical Keyboard is still in the cart",
+    "bug": "Remove removes the item whatever the confirm dialog was answered",
+    "edits": [
+      {
+        "file": "app.js",
+        "find": "if (!removing) return;",
+        "replace": "void removing;"
+      }
+    ]
   }
 ]

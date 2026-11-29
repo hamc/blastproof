@@ -1,4 +1,5 @@
 import type { AgentAction, AgentTarget } from '../llm/schemas.js';
+import type { DialogWatch } from './dialog.js';
 import type { SnapshotElement } from './snapshot.js';
 
 /**
@@ -69,6 +70,12 @@ export interface ActionContext {
   allowedOrigins?: string[];
   /** Resolves `{{env.*}}` in action payloads at the moment of acting (design D2). */
   resolveValue?: (value: string) => string;
+  /**
+   * The page's native dialogs (design answer-native-dialogs, D3): an action
+   * whose ref names a control of the open dialog answers it, and never reaches
+   * `aria-ref=`.
+   */
+  dialogs?: Pick<DialogWatch, 'answering' | 'perform'>;
 }
 
 /** The URL a fresh browser context shows before anything is loaded (design contained-navigation, D2). */
@@ -352,6 +359,9 @@ async function performResolvedAction(
   action: AgentAction,
   ctx: ActionContext,
 ): Promise<string> {
+  if (ctx.dialogs?.answering(action) !== undefined) {
+    return ctx.dialogs.perform(action, action.value === undefined ? undefined : resolve(action.value, ctx));
+  }
   switch (action.action) {
     case 'navigate': {
       const value = resolve(requireValue(action), ctx);

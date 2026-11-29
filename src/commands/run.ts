@@ -17,7 +17,7 @@ import { renderHtml, writeHtml } from '../report/html.js';
 import { loadReplay, replayFile, replaySummary, saveReplay, stepsToSave } from '../runner/replay.js';
 import { renderJUnit, writeJUnit, type SkippedCase } from '../report/junit.js';
 import { printUncommitted } from '../report/uncommitted.js';
-import { emitWarning, hiddenFrameWarning, type RunWarning } from '../report/warnings.js';
+import { emitWarning, hiddenDialogWarning, hiddenFrameWarning, type RunWarning } from '../report/warnings.js';
 import { computeScore, formatIncompleteLine, scoreOf, formatScoreLine, formatSpendLine } from '../report/score.js';
 import type { PageLike } from '../runner/actions.js';
 import {
@@ -306,6 +306,7 @@ async function runOne(
   budget: RunBudget,
   write: LineSink,
   onHiddenFrame: (origin: string) => void,
+  onHiddenDialog: (origin: string | undefined) => void,
   firstJudge?: FirstJudge,
   /** The project directory when replay is on (design replay-the-actions-of-a-passing-step). */
   replayCwd?: string,
@@ -358,6 +359,7 @@ async function runOne(
       mask: (text) => mask.mask(text),
       onEvent: (event) => printEvent(event, write),
       onHiddenFrame,
+      onHiddenDialog,
       ...(saved ? { replay: { saved } } : {}),
     });
     // A stopped run never gets here, so it writes nothing. A file that cannot
@@ -709,6 +711,10 @@ export async function runCommand(options: RunOptions): Promise<number> {
   // Origins whose frame content a snapshot left out, warned about once each.
   const hiddenFrames = new Set<string>();
   const onHiddenFrame = (origin: string) => hiddenFrames.add(origin);
+  // Origins whose native dialogs were dismissed unseen; `undefined` for one
+  // the browser did not attribute (design answer-native-dialogs, D5).
+  const hiddenDialogs = new Set<string | undefined>();
+  const onHiddenDialog = (origin: string | undefined) => hiddenDialogs.add(origin);
 
   const impacted = options.impacted ?? false;
   const base = options.base ?? 'main';
@@ -945,6 +951,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
           mask: runMask,
           onEvent: printEvent,
           onHiddenFrame,
+          onHiddenDialog,
         });
       } catch (error) {
         if (error instanceof RunStoppedError) {
@@ -954,6 +961,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
           // A login form in an undeclared frame is the likeliest cause of this
           // failure, so the origin is named here too (design D3).
           for (const origin of hiddenFrames) emitWarning(hiddenFrameWarning(origin), warnings);
+          for (const origin of hiddenDialogs) emitWarning(hiddenDialogWarning(origin), warnings);
           return EXIT_USAGE;
         } else {
           throw error;
@@ -1009,6 +1017,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
             budget,
             write,
             onHiddenFrame,
+            onHiddenDialog,
             firstJudgeFor(path.relative(options.cwd, test.path)),
             (options.replay ?? config.replay) ? options.cwd : undefined,
           );
@@ -1041,6 +1050,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
 
   // One warning per origin, after the tests (design show-frames-from-declared-origins, D3).
   for (const origin of hiddenFrames) emitWarning(hiddenFrameWarning(origin), warnings);
+  for (const origin of hiddenDialogs) emitWarning(hiddenDialogWarning(origin), warnings);
 
   return finalize(
     results,

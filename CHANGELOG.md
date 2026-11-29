@@ -5,6 +5,17 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **Native `alert`, `confirm` and `prompt` dialogs are shown to the agent and answered by it**
+  ([#22](https://github.com/hamc/blastproof/issues/22)). Before, Playwright dismissed every one
+  unseen, so a button guarded by `confirm()` never did what it guarded and the step failed with a
+  reason about the page. While a dialog is open the snapshot is the dialog, with its message and
+  buttons, and the agent clicks the one the step calls for (`OK`, `Cancel`, or for a page asking to
+  leave, `Leave` or `Stay`); a `prompt` takes a `fill` first. No new action: the ref, value and
+  replay rules hold for these clicks as for any other. A check answers only an `alert`. A dialog
+  opened by a frame outside the allowed origins is dismissed unseen, with one warning per origin.
+
 ## [0.35.0] — 2026-11-20
 
 Minor, with nothing changed for a run that does not opt in: replaying the steps that passed is off

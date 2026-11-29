@@ -68,6 +68,8 @@ export interface AuthenticateOptions {
   allowedOrigins?: string[];
   /** Told the origin of each frame a snapshot left out (design show-frames-from-declared-origins, D3). */
   onHiddenFrame?: (origin: string) => void;
+  /** Told the origin of each native dialog dismissed unseen (design answer-native-dialogs, D5). */
+  onHiddenDialog?: (origin: string | undefined) => void;
   /**
    * The run's mask. The credential typed here stays dangerous for the whole run —
    * an authenticated page can echo it during any later test — so it must be
@@ -259,6 +261,7 @@ async function fromSteps(options: AuthenticateOptions): Promise<AuthSession> {
         mask: (text) => mask.mask(text),
         snapshot: takeSnapshot,
         onEvent,
+        onHiddenDialog: options.onHiddenDialog,
       },
     );
 
