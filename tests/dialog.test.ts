@@ -396,6 +396,8 @@ class DialogPage implements PageLike {
   /** A dialog the page opens itself on load, or on its first settle wait. */
   onLoad: { kind: string; message: string } | undefined;
   onSettle: { kind: string; message: string } | undefined;
+  /** Whether the Remove click fails once its dialog is answered. */
+  failsAfterAnswer = false;
   /** An alert the page opens once the removal is accepted. */
   chainAlert = false;
   /** A page button named "OK", and whether it was clicked. */
@@ -502,6 +504,7 @@ class DialogPage implements PageLike {
         await this.blocked();
         if (!this.asks) return;
         const dialog = await this.raise(this.dialogKind, `Remove ${this.items[0]} from the cart?`);
+        if (this.failsAfterAnswer) throw new Error('the cart was reloaded');
         if (!dialog.answer?.accepted) return;
         this.items = [];
         if (this.chainAlert) await this.raise('alert', 'Removed');
@@ -643,6 +646,14 @@ describe('the executor with a native dialog', () => {
     expect(results[1]).toContain('is still open, so the step was NOT closed');
     // A done refused is a failed attempt about the page (show-a-step-that-recovered, D1).
     expect(result.steps[0]!.recovered?.first).toContain('is still open, so the step was NOT closed');
+  });
+
+  it('reports a step recovered when the action that opened the dialog failed after the answer', async () => {
+    const page = new DialogPage();
+    page.failsAfterAnswer = true;
+    const result = await run(page, ['click Remove and cancel the dialog'], scripted([removeButton, clickRef('d1b2', 'Cancel'), done]));
+    expect(result.status).toBe('passed');
+    expect(result.steps[0]!.recovered?.first).toContain('the cart was reloaded');
   });
 
   it('does not count a page action refused because a dialog opened after the model read the page', async () => {

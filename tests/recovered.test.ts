@@ -236,6 +236,7 @@ describe('the readers (D3)', () => {
     expect(recoveredLines(resultWith({ attempts: 2, first: 'x' }))[0]).toContain('after 2 failed attempts');
     // A browser error's call log stays in the HTML report.
     expect(recoveredLines(resultWith({ attempts: 1, first: 'error: Timeout\nCall log:\n  - waiting' }))[1]).toBe('first: error: Timeout');
+    expect(recoveredLines(resultWith({ attempts: 1, first: '\r\nerror: Timeout\r\nCall log:' }))[1]).toBe('first: error: Timeout');
   });
 
   it('counts recovered steps of passed tests only', () => {

@@ -77,7 +77,7 @@ blastproof run --min-score 80    # one failing P2 is tolerated
   first: assertion failed: The page displays a product listings view with 'All Products' heading …
 ```
 
-That one is a finding: the link to `/login` landed on the home page, and the agent reached the form through the menu. A recovered step still passes and counts in the score as before; the list is there so that a green run does not hide it. JUnit counts them in `<property name="recovered_steps">`, with the same lines in the test case's `<system-out>`, and the HTML report labels the step. A malformed answer from the model does not make a step recovered, and neither does a check that passed once the page finished loading.
+That one is a finding: the link to `/login` landed on the home page, and the agent reached the form through the menu. A recovered step still passes and counts in the score as before; the list is there so that a green run does not hide it. JUnit counts them in `<property name="recovered_steps">`, with the same lines in the test case's `<system-out>`, and the HTML report labels the step. A step the agent gave up on and that the check after it then passed is listed too, since the agent had failed it. A malformed answer from the model does not make a step recovered, and neither does a check that passed once the page finished loading.
 
 The calls that *choose* an action, and the one that drafts a test, are deliberately left free — that latitude is what re-resolves a control after a redesign instead of failing on it.
 
