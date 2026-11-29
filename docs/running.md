@@ -69,6 +69,16 @@ blastproof run --min-score 80    # one failing P2 is tolerated
 
 **The verdict behind that number is pinned, and that is not the same as reproducible.** The model call that decides whether a step passed runs at temperature 0, so the same page and the same expectation are not re-sampled into a different answer — a gate that flips on identical input teaches people to re-run until green, which is worse than no gate. What pinning does not survive: provider-side batching, floating point, and a gateway routing two calls to different providers or quantizations. Expect far less variance, not a guarantee of the same output twice.
 
+**A step that passed is not always a step that worked as written.** When one of a step's actions failed or was refused, or a check of it failed on the settled page, and the step then passed, the summary lists it after the failures, with what went wrong first:
+
+```
+~ User reaches the login form (.blastproof/tests/login.yaml)
+  step passed after 1 failed attempt: Verify the login page shows a heading containing "Login" …
+  first: assertion failed: The page displays a product listings view with 'All Products' heading …
+```
+
+That one is a finding: the link to `/login` landed on the home page, and the agent reached the form through the menu. A recovered step still passes and counts in the score as before; the list is there so that a green run does not hide it. JUnit counts them in `<property name="recovered_steps">`, with the same lines in the test case's `<system-out>`, and the HTML report labels the step. A step the agent gave up on and that the check after it then passed is listed too, since the agent had failed it. A malformed answer from the model does not make a step recovered, and neither does a check that passed once the page finished loading.
+
 The calls that *choose* an action, and the one that drafts a test, are deliberately left free — that latitude is what re-resolves a control after a redesign instead of failing on it.
 
 Wiring this into a pipeline, with the gating patterns worth knowing: [Running in CI](./ci.md). The Action is listed on the GitHub Marketplace as [blastproof e2e AI testing](https://github.com/marketplace/actions/blastproof-e2e-ai-testing).

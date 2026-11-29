@@ -4,6 +4,7 @@ import type { BudgetSpend } from '../runner/budget.js';
 import type { TestResult } from '../runner/executor.js';
 import { ReportError, fsReason } from './errors.js';
 import { type RunWarning, warningText } from './warnings.js';
+import { recoveredCount, recoveredLines } from './recovered.js';
 
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -110,6 +111,9 @@ export function renderJUnit(
     // Emitted as 0 too (design D2): unlike a token count nobody reported, 0 is
     // a true claim here, that the run printed no warning.
     ...replayProperties(results),
+    // Always, as `warnings` (design show-a-step-that-recovered, D3): 0 is a
+    // true claim.
+    `    <property name="recovered_steps" value="${recoveredCount(results)}"/>`,
     `    <property name="warnings" value="${warnings.length}"/>`,
     '  </properties>',
   ];
@@ -125,7 +129,15 @@ export function renderJUnit(
     }
     const open = `  <testcase classname="${escapeXml(relative(result.file))}" name="${escapeXml(result.summary)}" time="${seconds(result.durationMs)}"`;
     if (result.status === 'passed') {
-      lines.push(`${open}/>`);
+      // A recovered step is said where CI viewers show it (design D3).
+      const recovered = recoveredLines(result);
+      if (recovered.length === 0) {
+        lines.push(`${open}/>`);
+      } else {
+        lines.push(`${open}>`);
+        lines.push(`    <system-out>${escapeXml(recovered.join('\n'))}</system-out>`);
+        lines.push('  </testcase>');
+      }
       continue;
     }
     const reason = result.reason ?? 'test failed';

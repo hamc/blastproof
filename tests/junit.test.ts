@@ -290,6 +290,6 @@ describe('replay counts (replay-the-actions-of-a-passing-step)', () => {
 
   it('has no such property with replay off', () => {
     const xml = renderJUnit([passed('one')], [], { score: 100, durationMs: 1 });
-    expect(xml).not.toContain('_steps"');
+    for (const name of ['replayed_steps', 'model_steps', 'healed_steps']) expect(xml).not.toContain(`"${name}"`);
   });
 });

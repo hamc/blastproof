@@ -6,6 +6,7 @@ import { formatSpendLine } from './score.js';
 import { ReportError, fsReason } from './errors.js';
 import { type SkippedCase } from './junit.js';
 import type { RunWarning } from './warnings.js';
+import { attempts } from './recovered.js';
 
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -134,7 +135,9 @@ function renderSteps(steps: StepResult[]): string {
         `<li class="${step.status === 'failed' ? 'failed' : ''}">${escapeHtml(step.step)}` +
         `${step.setup ? ' <span class="note">(setup)</span>' : ''}` +
         // Only a step that had saved actions is labelled (spec html-report).
-        `${step.decidedBy === 'replayed' || step.decidedBy === 'healed' ? ` <span class="note">(${step.decidedBy})</span>` : ''}</li>`,
+        `${step.decidedBy === 'replayed' || step.decidedBy === 'healed' ? ` <span class="note">(${step.decidedBy})</span>` : ''}` +
+        // Passed, not as written the first time (design show-a-step-that-recovered, D3).
+        `${step.recovered ? ` <span class="note">(passed after ${attempts(step.recovered.attempts)}: ${escapeHtml(step.recovered.first)})</span>` : ''}</li>`,
     )
     .join('\n        ');
   return `<ol class="steps">\n        ${items}\n      </ol>`;

@@ -17,6 +17,7 @@ import { renderHtml, writeHtml } from '../report/html.js';
 import { loadReplay, replayFile, replaySummary, saveReplay, stepsToSave } from '../runner/replay.js';
 import { renderJUnit, writeJUnit, type SkippedCase } from '../report/junit.js';
 import { printUncommitted } from '../report/uncommitted.js';
+import { recoveredLines } from '../report/recovered.js';
 import { emitWarning, hiddenDialogWarning, hiddenFrameWarning, type RunWarning } from '../report/warnings.js';
 import { computeScore, formatIncompleteLine, scoreOf, formatScoreLine, formatSpendLine } from '../report/score.js';
 import type { PageLike } from '../runner/actions.js';
@@ -246,7 +247,7 @@ function statusLabel(status: TestResult['status']): string {
   return 'NOT RUN';
 }
 
-function printSummary(results: TestResult[]): void {
+export function printSummary(results: TestResult[]): void {
   const passed = results.filter((r) => r.status === 'passed');
   const failed = results.filter((r) => r.status === 'failed');
   const notRun = results.filter((r) => r.status === 'not-run');
@@ -280,6 +281,15 @@ function printSummary(results: TestResult[]): void {
     if (r.failedStep) console.log(`  failing step: ${r.failedStep}`);
     if (r.reason) console.log(`  reason: ${r.reason}`);
     if (r.screenshot) console.log(`  screenshot: ${r.screenshot}`);
+  }
+
+  // Passed, but not as written the first time (design
+  // show-a-step-that-recovered, D3). After the failures, and out of the counts.
+  for (const r of passed) {
+    const lines = recoveredLines(r);
+    if (lines.length === 0) continue;
+    console.log(`\n~ ${r.summary} (${r.file})`);
+    for (const line of lines) console.log(`  ${line}`);
   }
 
   if (notRun.length > 0) {

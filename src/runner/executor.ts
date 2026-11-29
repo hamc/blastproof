@@ -111,6 +111,12 @@ export interface StepResult {
   durationMs: number;
   /** With replay on: how the step was decided (design replay-the-actions-of-a-passing-step, D9). */
   decidedBy?: DecidedBy;
+  /**
+   * A passed step that did not work as written the first time: how many of its
+   * attempts failed on the page, and what the first one said, masked (design
+   * show-a-step-that-recovered, D1/D2). Absent otherwise.
+   */
+  recovered?: { attempts: number; first: string };
 }
 
 export interface TestResult {
@@ -480,6 +486,17 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
 
     let iterations = 0;
     let failedAttempts = 0;
+    // The failed attempts that say something about the page, and the first of
+    // them, masked (design show-a-step-that-recovered, D1/D2): an action that
+    // raised or was refused, a `done` refused, a judgment that failed. Not a
+    // malformed answer or a judgment with no answer, which are the model's or
+    // the provider's. A passed step with any is reported as recovered.
+    let failuresOnPage = 0;
+    let firstFailure: string | undefined;
+    const failedOnPage = (result: string | undefined): void => {
+      failuresOnPage++;
+      firstFailure ??= mask(result ?? '');
+    };
     let lastResult: string | undefined;
     let stepFailedReason: string | undefined;
     // The last snapshot this step read, so a failure on a cut one can say so.
@@ -543,6 +560,8 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           // In the record too, where the model reads (design
           // tell-the-agent-what-its-action-did, D2).
           const failed = `; after the dialog was answered, the action that opened it failed: ${mask(late)}`;
+          // An action that raised, late (design show-a-step-that-recovered, D1).
+          failedOnPage(`error: ${late}`);
           lastResult += failed;
           const acted = agentRecord[agentRecord.length - 1];
           if (acted !== undefined) acted.result += failed;
@@ -684,6 +703,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
             continue;
           }
           failedAttempts++;
+          failedOnPage(lastResult);
           emitAction(index, action, lastResult);
           if (failedAttempts >= maxRetries) throw new StepFailure(lastResult);
           continue;
@@ -712,6 +732,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
               continue;
             }
             failedAttempts++;
+            failedOnPage(lastResult);
             emitAction(index, action, lastResult);
             if (failedAttempts >= maxRetries) {
               throw new StepFailure(lastResult);
@@ -847,6 +868,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           // above is not a second retry unit of its own, so it cannot loop
           // beyond that budget (design D3, task 3.3).
           failedAttempts++;
+          failedOnPage(result);
           lastResult = result;
           if (failedAttempts >= maxRetries) {
             throw new StepFailure(judgment.reason);
@@ -868,6 +890,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
             continue;
           }
           failedAttempts++;
+          failedOnPage(lastResult);
           emitAction(index, action, lastResult);
           if (failedAttempts >= maxRetries) {
             throw new StepFailure(lastResult);
@@ -908,7 +931,10 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           // per-step iteration ceiling. Except for a dialog that opened after
           // the snapshot the model chose on, which it could not have known of.
           const unseenDialog = answers === undefined && dialogs.isOpen && ![...refs.keys()].some(isDialogRef);
-          if (!unseenDialog) failedAttempts++;
+          if (!unseenDialog) {
+            failedAttempts++;
+            failedOnPage(refusal);
+          }
           lastResult = refusal;
           emitAction(index, action, refusal);
           if (failedAttempts >= maxRetries) {
@@ -957,7 +983,10 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           if (answers !== undefined) {
             // What the action the dialog interrupted did after the answer.
             const after = await dialogs.drain();
-            if (after !== undefined) result += `; after the answer, the action that opened it failed: ${after}`;
+            if (after !== undefined) {
+              result += `; after the answer, the action that opened it failed: ${after}`;
+              failedOnPage(`error: ${after}`);
+            }
           }
           lastResult = result;
           // Masked at the point the record is built, not only where it is
@@ -1000,6 +1029,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
             continue;
           }
           failedAttempts++;
+          failedOnPage(lastResult);
           if (failedAttempts >= maxRetries) {
             throw new StepFailure(lastResult);
           }
@@ -1038,6 +1068,10 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
             };
             if (judgment.pass) {
               emitAction(index, asked, `ok: the check after this step holds: ${judgment.reason}`);
+              // The executor had failed the step, so it did not work as
+              // written (design show-a-step-that-recovered, D1), whatever
+              // ended it: a retry budget, a `fail`, the action ceiling.
+              if (failuresOnPage === 0) failedOnPage(stepFailedReason);
               stepFailedReason = undefined;
               const acted = performed[performed.length - 1];
               if (acted !== undefined && pageActedOn !== undefined) acted.changed = pageDiffers(pageActedOn, pageSnap);
@@ -1092,6 +1126,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
       reason: stepFailedReason,
       durationMs: Date.now() - stepStartedAt,
       ...(decidedBy ? { decidedBy } : {}),
+      ...(status === 'passed' && failuresOnPage > 0 ? { recovered: { attempts: failuresOnPage, first: firstFailure! } } : {}),
     });
     onEvent({ type: 'step-end', index, status, reason: stepFailedReason });
 
