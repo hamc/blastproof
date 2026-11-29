@@ -134,6 +134,7 @@ it carries:
 | `<property name="llm_calls">` · `llm_tokens` | what the run spent |
 | `<skipped/>` on tests with no `routes:` | tests `--impacted` could not select |
 | `<property name="warnings">` · `<system-err>` | how many warnings the run printed, and their text |
+| `<property name="recovered_steps">` · `<system-out>` | how many steps passed only after a failed attempt, and on each such test, the step and what failed first ([what counts](./running.md#score-and-merge-gating)) |
 | `<property name="replayed_steps">` · `model_steps` · `healed_steps` | with [`replay`](./configuration.md#replay--repeating-what-passed-last-time) on: how the run's steps were decided |
 
 Tests with no `routes:` appear as skipped rather than being omitted entirely, so
