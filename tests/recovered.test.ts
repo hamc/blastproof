@@ -130,6 +130,36 @@ describe('which steps are recovered (D1, D2)', () => {
     expect(step.recovered?.first).toContain('refused: ref e1 is button "Save"');
   });
 
+  it('is recovered after a repeated click was refused', async () => {
+    const step = await stepOf(new OnePage(), brainOf([save, save, done]));
+    expect(step.recovered?.first).toContain('already succeeded earlier in this step');
+  });
+
+  it('is recovered when the check after it passes a step the executor had failed', async () => {
+    const page = new OnePage();
+    const test: TestFile = {
+      path: 't.yaml',
+      summary: 't',
+      steps: ['submit the form', 'verify the draft is saved'],
+      priority: 'P1',
+      tags: [],
+      routes: [],
+      auth: true,
+    };
+    const result = await executeTest(page, test, {
+      brain: brainOf([save, { action: 'fail', reasoning: 'nothing seems sent' }, assertSaved], [pass(), pass()]),
+      sessionDir: dir,
+      baseUrl: APP,
+      timeoutMs: 1_000,
+      renderWatchMs: 0,
+      snapshot: async () => '- button "Save" [ref=e1]',
+      submitControl: async () => undefined,
+    });
+    expect(result.status).toBe('passed');
+    expect(result.steps[0]!.recovered).toEqual({ attempts: 1, first: 'nothing seems sent' });
+    expect(result.steps[1]!.recovered).toBeUndefined();
+  });
+
   it('is recovered after a done was refused', async () => {
     const step = await stepOf(new OnePage(), brainOf([done, save, done]));
     expect(step.recovered?.first).toContain('nothing succeeded during this step');
@@ -204,6 +234,8 @@ describe('the readers (D3)', () => {
     ]);
     expect(recoveredLines(resultWith())).toEqual([]);
     expect(recoveredLines(resultWith({ attempts: 2, first: 'x' }))[0]).toContain('after 2 failed attempts');
+    // A browser error's call log stays in the HTML report.
+    expect(recoveredLines(resultWith({ attempts: 1, first: 'error: Timeout\nCall log:\n  - waiting' }))[1]).toBe('first: error: Timeout');
   });
 
   it('counts recovered steps of passed tests only', () => {

@@ -641,6 +641,32 @@ describe('the executor with a native dialog', () => {
     expect(result.status).toBe('passed');
     const results = events.flatMap((event) => (event.type === 'action' ? [event.result] : []));
     expect(results[1]).toContain('is still open, so the step was NOT closed');
+    // A done refused is a failed attempt about the page (show-a-step-that-recovered, D1).
+    expect(result.steps[0]!.recovered?.first).toContain('is still open, so the step was NOT closed');
+  });
+
+  it('does not count a page action refused because a dialog opened after the model read the page', async () => {
+    const page = new DialogPage();
+    page.asks = false;
+    let calls = 0;
+    const brain = scripted([removeButton, clickRef('d1b1', 'OK'), done]);
+    const slow: AgentBrain = {
+      ...brain,
+      nextAction: async (input) => {
+        if (calls++ === 0) {
+          // The page opens an alert on its own while the model thinks.
+          void page.raise('alert', 'Session expires soon');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        return brain.nextAction(input);
+      },
+    };
+    const events: ExecutorEvent[] = [];
+    const result = await run(page, ['dismiss the session alert'], slow, events);
+    const results = events.flatMap((event) => (event.type === 'action' ? [event.result] : []));
+    expect(results[0]).toContain('is open, and nothing on the page can be reached');
+    expect(result.status).toBe('passed');
+    expect(result.steps[0]!.recovered).toBeUndefined();
   });
 
   it('lets a step that names no answer leave the dialog to the next step, by asserting it is shown', async () => {

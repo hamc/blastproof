@@ -12,7 +12,9 @@ export function recoveredLines(result: TestResult): string[] {
       ? []
       : [
           `step passed after ${attempts(step.recovered.attempts)}: ${step.step}`,
-          `first: ${step.recovered.first}`,
+          // Its first line: a browser error carries a call log under it,
+          // which the HTML report keeps (design D2).
+          `first: ${step.recovered.first.split('\n')[0]}`,
         ],
   );
 }

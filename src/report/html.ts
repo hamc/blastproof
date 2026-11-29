@@ -1,4 +1,3 @@
-import { attempts } from './recovered.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { BudgetSpend } from '../runner/budget.js';
@@ -7,6 +6,7 @@ import { formatSpendLine } from './score.js';
 import { ReportError, fsReason } from './errors.js';
 import { type SkippedCase } from './junit.js';
 import type { RunWarning } from './warnings.js';
+import { attempts } from './recovered.js';
 
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',

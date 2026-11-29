@@ -560,6 +560,8 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           // In the record too, where the model reads (design
           // tell-the-agent-what-its-action-did, D2).
           const failed = `; after the dialog was answered, the action that opened it failed: ${mask(late)}`;
+          // An action that raised, late (design show-a-step-that-recovered, D1).
+          failedOnPage(`error: ${late}`);
           lastResult += failed;
           const acted = agentRecord[agentRecord.length - 1];
           if (acted !== undefined) acted.result += failed;
@@ -981,7 +983,10 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           if (answers !== undefined) {
             // What the action the dialog interrupted did after the answer.
             const after = await dialogs.drain();
-            if (after !== undefined) result += `; after the answer, the action that opened it failed: ${after}`;
+            if (after !== undefined) {
+              result += `; after the answer, the action that opened it failed: ${after}`;
+              failedOnPage(`error: ${after}`);
+            }
           }
           lastResult = result;
           // Masked at the point the record is built, not only where it is
@@ -1063,6 +1068,10 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
             };
             if (judgment.pass) {
               emitAction(index, asked, `ok: the check after this step holds: ${judgment.reason}`);
+              // The executor had failed the step, so it did not work as
+              // written (design show-a-step-that-recovered, D1), whatever
+              // ended it: a retry budget, a `fail`, the action ceiling.
+              if (failuresOnPage === 0) failedOnPage(stepFailedReason);
               stepFailedReason = undefined;
               const acted = performed[performed.length - 1];
               if (acted !== undefined && pageActedOn !== undefined) acted.changed = pageDiffers(pageActedOn, pageSnap);

@@ -30,6 +30,10 @@ A step is recovered when it passed and at least one of these happened in it: an 
 
 The judgment that fails and then passes when the settled page is judged again is one attempt that passed (`trustworthy-verdicts`), so it is not a recovery: the page was still loading, which is what the second look is for.
 
+Two more cases, found in review. A step the executor had failed that then passes on the judgment of the check after it (`an-action-step-takes-the-next-check`, D3) is recovered, whatever failed it, a retry budget, a `fail` or the action ceiling: the executor itself had said it did not work. With nothing kept before, its failure reason is the first. And an action that opened a native dialog and failed once the dialog was answered counts as an action that raised. The refusal of a page action because a dialog opened after the snapshot the model chose on is not counted, as it costs no attempt (`answer-native-dialogs`): the model could not have known.
+
+On the demo app's notes test this rescue is what passes the split form on Haiku, so that test may be listed as recovered on many runs. That is accurate: the acting model failed the step, and the check passed it.
+
 A `done` refused counts, though it is the model's word that was refused rather than the page's: a model that declared a step finished with nothing done, and then did something, did not do the step as written the first time.
 
 Rejected: reading `failedAttempts > 0`. It is the same number less the two exclusions, and the exclusions are the point; the count itself stays what it is, a budget.
@@ -38,7 +42,7 @@ Rejected: reading `failedAttempts > 0`. It is the same number less the two exclu
 
 `StepResult.recovered = { attempts, first }`: how many qualifying attempts failed, and the result string of the first, masked at the point it is kept as every reported string is. The first, because it is the one that says what the step met when it did what it was told: in #78, "the page displays a product listings view … instead of a login form". The later ones are the route around it, and the log has them.
 
-Rejected: every failure. A step that grinds through its retry budget would put three paragraphs into a summary line, and the HTML report already exists for a person who wants the whole step.
+Rejected: every failure. A step that grinds through its retry budget would put three paragraphs into a summary line, and the HTML report already exists for a person who wants the whole step. For the same reason the console and JUnit print the first line of the first failure: a browser error carries Playwright's call log under it. The HTML report shows it whole.
 
 ### D3. Three readers, one source
 

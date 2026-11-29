@@ -1,10 +1,10 @@
-import { recoveredCount, recoveredLines } from './recovered.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { BudgetSpend } from '../runner/budget.js';
 import type { TestResult } from '../runner/executor.js';
 import { ReportError, fsReason } from './errors.js';
 import { type RunWarning, warningText } from './warnings.js';
+import { recoveredCount, recoveredLines } from './recovered.js';
 
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
