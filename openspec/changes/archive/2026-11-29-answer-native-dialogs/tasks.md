@@ -32,4 +32,4 @@
 
 - [x] 5.1 `docs/writing-tests.md` (dialogs leave the unsupported list; the README never listed them), `docs/trust-boundaries.md` (D5), the CHANGELOG, AGENTS.md (a convention line and `dialog.ts` in the architecture)
 - [x] 5.2 `npm run build`, `npm run typecheck`, `npm test` pass
-- [ ] 5.3 Archive in the same pull request, as its own commit
+- [x] 5.3 Archive in the same pull request, as its own commit
