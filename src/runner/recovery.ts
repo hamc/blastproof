@@ -1,4 +1,5 @@
 import type { AgentAction } from '../llm/schemas.js';
+import type { DialogAnswer } from './dialog.js';
 import { hasVerificationClause, isVerificationStep } from './authoring.js';
 import { REDACTION_PREFIX, referencedEnvVars } from './env.js';
 import { FIELD_ROLES, snapshotFields } from './snapshot.js';
@@ -297,15 +298,27 @@ export class StepRecovery {
   }
 
   /** Records an action that was actually performed and succeeded. */
-  record(action: AgentAction, description: string, result: string, activates?: ActivatedControl): void {
+  record(
+    action: AgentAction,
+    description: string,
+    result: string,
+    activates?: ActivatedControl,
+    answers?: DialogAnswer,
+  ): void {
     // Under both: the control it activated, so the button is refused after
     // Enter, and its own, for a later press whose control cannot be found.
     // `lastSuccess` under both as well: a lookup that finds the button once
     // and not the next time must not turn an allowed repeat into a refusal.
     const commit = commitIdentity(action, activates);
-    this.performed.add(identity(action));
-    this.performed.add(commit);
-    if (isCommit(action)) this.commitPages.set(commit, this.lastObserved);
+    // An answer to a native dialog is not a commit (design
+    // answer-native-dialogs, D6): the next dialog's OK has the same role and
+    // name, and the click that opened it is the commit already recorded. It is
+    // still the last success, so the opener after it is not "back to back".
+    if (answers === undefined) {
+      this.performed.add(identity(action));
+      this.performed.add(commit);
+      if (isCommit(action)) this.commitPages.set(commit, this.lastObserved);
+    }
     const named = activatedControl(action, activates) !== undefined;
     this.lastSuccess = { commit, own: identity(action), named, page: this.lastObserved, action };
     this.history.push({ action: description, result });
@@ -333,10 +346,12 @@ export class StepRecovery {
    * allowed duplicate commit costs a silent extra row in someone's database,
    * and #28 has now produced one on three applications.
    */
-  refusalFor(action: AgentAction, activates?: ActivatedControl): string | undefined {
+  refusalFor(action: AgentAction, activates?: ActivatedControl, answers?: DialogAnswer): string | undefined {
     return (
-      this.verificationRefusal(action) ??
-      this.repeatedCommitRefusal(action, activates) ??
+      // A check may answer an alert, which has one button and decides nothing
+      // (design answer-native-dialogs, D6); no other dialog.
+      (answers === 'alert' ? undefined : this.verificationRefusal(action)) ??
+      (answers === undefined ? this.repeatedCommitRefusal(action, activates) : undefined) ??
       this.redactionLabelRefusal(action) ??
       this.unsourcedValueRefusal(action)
     );

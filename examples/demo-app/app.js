@@ -152,9 +152,24 @@
       }, 0);
 
       cartList.innerHTML = '';
-      cart.forEach(function (item) {
+      cart.forEach(function (item, index) {
         var li = document.createElement('li');
-        li.textContent = item.name + ' — ' + money(item.price);
+        li.textContent = item.name + ' — ' + money(item.price) + ' ';
+        // A native confirm, so the dogfood suite covers one (openspec change
+        // answer-native-dialogs).
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = 'Remove';
+        remove.setAttribute('aria-label', 'Remove ' + item.name);
+        remove.addEventListener('click', function () {
+          var removing = window.confirm('Remove ' + item.name + ' from the cart?');
+          if (!removing) return;
+          var items = getCart();
+          items.splice(index, 1);
+          setCart(items);
+          render();
+        });
+        li.appendChild(remove);
         cartList.appendChild(li);
       });
       document.getElementById('cart-empty').hidden = cart.length > 0;

@@ -16,6 +16,7 @@ import {
 import { referencedEnvVars } from './env.js';
 import { indexRefs, snapshotCutAt, withoutRefs, type FrameBoundary } from './snapshot.js';
 import { StepRecovery, describeAction, type StepHistoryEntry } from './recovery.js';
+import { isDialogRef, watchDialogs, type DialogWatch } from './dialog.js';
 import { withNextCheck } from './authoring.js';
 import {
   replayedDecision,
@@ -195,6 +196,11 @@ export interface ExecutorOptions {
   /** Told the origin of each frame whose content a snapshot left out (design show-frames-from-declared-origins, D3). */
   onHiddenFrame?: (origin: string) => void;
   /**
+   * Told the origin of each native dialog dismissed unseen, `undefined` when
+   * its frame could not be told (design answer-native-dialogs, D5).
+   */
+  onHiddenDialog?: (origin: string | undefined) => void;
+  /**
    * Turns replay on, with the steps saved for this test (design
    * replay-the-actions-of-a-passing-step). A saved step's actions are the
    * step's decisions in place of the model's until one stops working.
@@ -308,6 +314,21 @@ export function pageChangeNote(before: string, after: string): string | undefine
 }
 
 /**
+ * What answering a native dialog left on the page, compared with the page the
+ * action that opened it was chosen on (design answer-native-dialogs, D4).
+ * Focus aside, since the opener keeps it. A cancelled removal reads as the page
+ * being as it was, which is what it should be, rather than as no change after
+ * the answer, which reads as an answer that did nothing.
+ */
+export function dialogAnswerNote(before: string, after: string): string | undefined {
+  const unfocused = (page: string): string => page.replace(/ \[active\]/g, '');
+  const note = pageChangeNote(unfocused(before), unfocused(after));
+  return note === ' (after it, the page did not change at all)'
+    ? ' (the dialog is closed, and the page behind it is as it was before the dialog opened)'
+    : note?.replace(' (after it, the only change on the page:', ' (the dialog is closed; the only change on the page since before it opened:');
+}
+
+/**
  * Whether an action changed the page, for a replay (design
  * replay-the-actions-of-a-passing-step, D4): by lines, order aside, and focus
  * aside. A snapshot marks the focused element `[active]`, and a click moves the
@@ -329,6 +350,22 @@ export function pageDiffers(before: string, after: string): boolean {
  * done/fail or budget exhaustion (design D3, spec agentic-execution).
  */
 export async function executeTest(page: PageLike, test: TestFile, options: ExecutorOptions): Promise<TestResult> {
+  // Held for the whole test, and let go of whatever ends it (design
+  // answer-native-dialogs, D8): a dialog left open would keep the page from
+  // closing.
+  const dialogs = await watchDialogs(
+    page,
+    allowedOriginsFor(options.baseUrl, options.allowedOrigins),
+    options.onHiddenDialog,
+  );
+  try {
+    return await runTest(page, test, options, dialogs);
+  } finally {
+    await dialogs.close();
+  }
+}
+
+async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions, dialogs: DialogWatch): Promise<TestResult> {
   const {
     brain,
     sessionDir,
@@ -357,9 +394,45 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
   const boundary = allowedOriginsFor(baseUrl, allowedOrigins);
   // The default snapshotter alone honours `maxSnapshotLines`; an injected fake
   // (every unit test) fully replaces it and ignores the cap, as before.
-  const takeSnapshot =
+  const pageSnapshot =
     snapshot ??
     ((page: PageLike) => defaultSnapshot(page, maxSnapshotLines, { allowed: boundary, onHidden: onHiddenFrame }));
+  // While a native dialog is open it is the snapshot (design
+  // answer-native-dialogs, D2): the page behind it cannot be read, and a
+  // snapshot started before it opened would never return.
+  // The last page read before a dialog took its place, masked and without
+  // refs, for the note after the answer (D4): whatever opened the dialog, an
+  // action or the page itself, and in whichever step.
+  let lastPageView: string | undefined;
+  let pageBeforeDialog: string | undefined;
+  const takeSnapshot = async (page: PageLike): Promise<string> => {
+    const shown = dialogs.lines();
+    if (shown !== undefined) {
+      pageBeforeDialog ??= lastPageView;
+      return shown;
+    }
+    const raced = await dialogs.race(pageSnapshot(page));
+    if (raced.opened) {
+      // Settled before the page is read again, so a late snapshot cannot
+      // renumber refs after the next one (second review).
+      dialogs.keep(raced.rest);
+      pageBeforeDialog ??= lastPageView;
+      return dialogs.lines()!;
+    }
+    lastPageView = withoutRefs(mask(raced.value));
+    return raced.value;
+  };
+  // Every wait for the page first lets the rest of an action a dialog
+  // interrupted finish, and ends when a dialog opens (design D4). Returns what
+  // that rest failed with, for the record.
+  const settle = async (): Promise<string | undefined> => {
+    const late = await dialogs.drain();
+    if (!dialogs.isOpen) {
+      const raced = await dialogs.race(waitForSettled(page));
+      if (raced.opened) dialogs.keep(raced.rest);
+    }
+    return late;
+  };
 
   const startedAt = Date.now();
   const stepResults: StepResult[] = [];
@@ -382,7 +455,9 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
   let failure: { step: string; reason: string } | undefined;
 
   // Every test starts from the configured base_url (spec: browser lifecycle).
-  await page.goto(new URL(baseUrl).toString());
+  // A dialog on load ends the wait, and the first snapshot is the dialog.
+  const opening = await dialogs.race(page.goto(new URL(baseUrl).toString()));
+  if (opening.opened) dialogs.keep(opening.rest);
 
   // The `{{env.*}}` variables used in the actions of finished steps (design
   // a-secret-used-earlier-in-the-test-counts, D2). The label check accounts for a
@@ -423,6 +498,11 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
     // The page the last successful action was chosen on, until the next
     // snapshot is compared with it (design D2).
     let pageActedOn: string | undefined;
+    // Whether the last action answered a native dialog, so its note compares
+    // the page behind the dialog with the page before it, not with the dialog
+    // (design answer-native-dialogs, D4). Measured on Haiku: told only that it
+    // dismissed the dialog, it clicked Remove again to reopen it, 5 runs in 5.
+    let answeredDialog = false;
     // The step's saved entry while it still works (design
     // replay-the-actions-of-a-passing-step, D1): the source of the next
     // decision in place of the model. Dropped at the first thing that goes
@@ -458,7 +538,15 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
         // one still mid-navigation (design D1): wait for the page to settle
         // before every snapshot, unconditionally — see `waitForSettled` for
         // why this cannot be applied only to actions believed to navigate.
-        await waitForSettled(page);
+        const late = await settle();
+        if (late !== undefined && lastResult !== undefined) {
+          // In the record too, where the model reads (design
+          // tell-the-agent-what-its-action-did, D2).
+          const failed = `; after the dialog was answered, the action that opened it failed: ${mask(late)}`;
+          lastResult += failed;
+          const acted = agentRecord[agentRecord.length - 1];
+          if (acted !== undefined) acted.result += failed;
+        }
         // The boundary constrains where the page IS, not only where an action
         // asked to go (design contained-navigation, D1). Checked here, at the
         // one point the page's content crosses into a prompt, because that
@@ -521,7 +609,14 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
         if (pageActedOn !== undefined) {
           // In the record, not only in `lastResult`: placed after the snapshot,
           // the same note changed nothing on Haiku (design D2, measured).
-          const note = pageChangeNote(pageActedOn, pageSnap);
+          // An answer that opened the next dialog closed nothing the model can
+          // see: no note, rather than "the dialog is closed" over a dialog.
+          const note = answeredDialog
+            ? dialogs.isOpen
+              ? undefined
+              : dialogAnswerNote(pageActedOn, pageSnap)
+            : pageChangeNote(pageActedOn, pageSnap);
+          answeredDialog = false;
           const acted = agentRecord[agentRecord.length - 1];
           if (note !== undefined && acted !== undefined && lastResult !== undefined) {
             acted.result += note;
@@ -533,7 +628,7 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
         let action: AgentAction;
         // Whether this decision came from the replay: one that stops working
         // ends the replay and spends none of the step's attempts (design D4).
-        const saved = live === undefined ? undefined : replayedDecision(live, replayAt, refs);
+        const saved = live === undefined ? undefined : replayedDecision(live, replayAt, refs, dialogs.isOpen ? mask(dialogs.name()!) : undefined);
         if (live !== undefined && saved === undefined) endReplay('a saved element is not on the page exactly once');
         const replayed = saved !== undefined;
         if (saved !== undefined) action = saved;
@@ -574,6 +669,25 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
         // Set when a `done` is judged as an `assert`: the record still shows a `done`.
         let judgingDone = false;
         const shown = (): AgentAction => (judgingDone ? { ...action, action: 'done' } : action);
+
+        if (action.action === 'done' && dialogs.isOpen && dialogs.kind() !== 'alert') {
+          // A confirm, prompt or page-leave left open would be dismissed at
+          // teardown, cancelling what the step asked for, and a judgment of
+          // the step would read only the dialog (design D6, second review).
+          lastResult =
+            `refused: ${dialogs.describe()} is still open, so the step was NOT closed. If this step says how to ` +
+            'answer it, click that button. If it does not, assert that the dialog is shown, and leave the answer ' +
+            'to the step that names it.';
+          if (replayed) {
+            endReplay('its saved close came while a dialog was open');
+            lastResult = undefined;
+            continue;
+          }
+          failedAttempts++;
+          emitAction(index, action, lastResult);
+          if (failedAttempts >= maxRetries) throw new StepFailure(lastResult);
+          continue;
+        }
 
         if (action.action === 'done') {
           // A step closes on what was done, not on being declared done (design
@@ -672,7 +786,7 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
               // old code said a failed judgment "may just mean the page hasn't
               // settled" and then returned straight to `nextAction` anyway, which
               // is what let the model invent an action instead of looking again.
-              await waitForSettled(page);
+              await settle();
               const freshSnap = await takeSnapshot(page);
               lastSnapshot = freshSnap;
               const maskedFresh = withoutRefs(mask(freshSnap));
@@ -761,11 +875,26 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
           continue;
         }
 
+        // Whether it answers a native dialog (design answer-native-dialogs,
+        // D6), which the step's rules treat apart from a page action.
+        const answers = dialogs.answering(action);
         // The button a press of Enter in a field activates, asked of the page
         // (design refuse-the-same-submit-twice, D2), so the press is the same
-        // commit as that button's click, before and after.
-        const activates = await submitControl(page, action, refs);
-        const refusal = recovery.refusalFor(action, activates);
+        // commit as that button's click, before and after. Not asked while a
+        // dialog is open: the page answers nothing then.
+        let activates: Awaited<ReturnType<typeof submitControl>>;
+        if (answers === undefined && !dialogs.isOpen) {
+          const looked = await dialogs.race(submitControl(page, action, refs));
+          activates = looked.opened ? undefined : looked.value;
+          if (looked.opened) void looked.rest.then((control) => control?.activated());
+        }
+        // Nothing behind a native dialog can be reached, by a click, a key or
+        // a navigation, until it is answered (design D2).
+        const refusal =
+          answers === undefined && dialogs.isOpen
+            ? `refused: ${dialogs.describe()} is open, and nothing on the page can be reached until it is answered, ` +
+              'so nothing was done. Click the dialog button the step calls for.'
+            : recovery.refusalFor(action, activates, answers);
         if (refusal && replayed) {
           void activates?.activated();
           endReplay(`a saved action was refused (${refusal})`);
@@ -776,8 +905,10 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
           // Not a malformed response and not a browser failure — the executor
           // declining. Counted as one failed attempt so a model that insists
           // terminates on the existing retry budget rather than grinding to the
-          // per-step iteration ceiling.
-          failedAttempts++;
+          // per-step iteration ceiling. Except for a dialog that opened after
+          // the snapshot the model chose on, which it could not have known of.
+          const unseenDialog = answers === undefined && dialogs.isOpen && ![...refs.keys()].some(isDialogRef);
+          if (!unseenDialog) failedAttempts++;
           lastResult = refusal;
           emitAction(index, action, refusal);
           if (failedAttempts >= maxRetries) {
@@ -786,23 +917,60 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
           continue;
         }
 
+        // The dialog an answer is for, saved with it (design D7).
+        const answeredName = answers === undefined ? undefined : dialogs.name();
         try {
-          const result = await performAction(page, action, {
+          const performing = performAction(page, action, {
             baseUrl,
             allowedOrigins,
             resolveValue,
             resolveTimeoutMs: timeoutMs,
+            dialogs,
           });
+          // An action that opens a native dialog returns when it opens, and
+          // the rest of it settles after the answer (design
+          // answer-native-dialogs, D4). A press that opened one is counted as
+          // the click of the button it activates, which refuses a second
+          // submit rather than allowing it.
+          // An answer is not raced: its own dialog is open while it runs.
+          const raced = answers === undefined ? await dialogs.race(performing) : { opened: false as const, value: await performing };
+          let result: string;
+          let activated: typeof activates;
+          if (raced.opened) {
+            result = `ok: ${describeAction(action)}, which opened ${dialogs.describe()}`;
+            activated = activates;
+            dialogs.keep(raced.rest.then(() => activates?.activated()));
+          } else {
+            result = raced.value;
+            // Recorded as the button's click only when the press clicked it: Enter
+            // in a field whose own handler takes the key submits nothing. Asked
+            // of the page, so raced too: a submit handler that opens a confirm
+            // after the press returned would hold the question (second review).
+            if (activates === undefined) {
+              activated = undefined;
+            } else {
+              const asked = await dialogs.race(activates.activated());
+              if (asked.opened) dialogs.keep(asked.rest);
+              activated = asked.opened || asked.value ? activates : undefined;
+            }
+          }
+          if (answers !== undefined) {
+            // What the action the dialog interrupted did after the answer.
+            const after = await dialogs.drain();
+            if (after !== undefined) result += `; after the answer, the action that opened it failed: ${after}`;
+          }
           lastResult = result;
           // Masked at the point the record is built, not only where it is
           // rendered: the value may have been substituted from `{{env.*}}`, and
           // `select`/`navigate` embed the resolved value in their result string.
-          // Recorded as the button's click only when the press clicked it: Enter
-          // in a field whose own handler takes the key submits nothing.
-          const activated = activates !== undefined && (await activates.activated()) ? activates : undefined;
-          recovery.record(action, mask(describeAction(action)), mask(result), activated);
+          recovery.record(action, mask(describeAction(action)), mask(result), activated, answers);
           agentRecord.push({ action: mask(describeAction(action)), result: mask(result) });
           pageActedOn = pageSnap;
+          if (answers !== undefined && pageBeforeDialog !== undefined && !dialogs.isOpen) {
+            pageActedOn = pageBeforeDialog;
+            pageBeforeDialog = undefined;
+            answeredDialog = true;
+          }
           emitAction(index, action, result);
           // Saved as the snapshot named it and as the model wrote it, masked
           // like everything else that leaves the process (design D2). The
@@ -816,6 +984,7 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
             ...(action.target?.name === undefined ? {} : { name: mask(action.target.name) }),
             ...(action.value === undefined ? {} : { value: mask(action.value) }),
             changed: false,
+            ...(answeredName === undefined ? {} : { dialog: mask(answeredName) }),
           });
           if (replayed && live !== undefined) {
             lastReplayed = live.actions[replayAt];
@@ -853,7 +1022,7 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
       if (step !== written && error instanceof StepFailure && recovery.acted) {
         const check = following!.step;
         try {
-          await waitForSettled(page);
+          await settle();
           if (isOriginAllowed(page.url(), boundary)) {
             const snap = await takeSnapshot(page);
             lastSnapshot = snap;
@@ -934,6 +1103,8 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
 
   let screenshot: string | undefined;
   if (failure) {
+    // A screenshot waits on an open native dialog like any page call (D8).
+    await dialogs.dismissOpen();
     try {
       await mkdir(sessionDir, { recursive: true });
       // The slug alone collides when two tests share a summary (or its first 60
