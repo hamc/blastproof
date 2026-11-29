@@ -5,13 +5,19 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.36.0] — 2026-11-29
+
+Minor. One change reaches a run that changes nothing: a native `confirm()`, `alert()` or `prompt()`
+is no longer answered "Cancel" unseen, so a step that passed only because a dialog was dismissed
+for it now meets the dialog and must answer it. The reports gain a line for a step that passed only
+after a failed attempt; the verdict and the score do not change.
+
 ### Added
 
 - **A step that passed only after a failed attempt is reported**
   ([#78](https://github.com/hamc/blastproof/issues/78)). A step whose action failed or was refused,
   whose check failed on the settled page, or that the agent declared done before it was, and that
-  then passed read exactly like one that worked
-  as written. In #78, a link to `/login` landed on the home page, the agent reached the form through
+  then passed read exactly like one that worked as written. In #78, a link to `/login` landed on the home page, the agent reached the form through
   the menu, and the report said Score 100. The summary now lists such steps after the failures,
   with what went wrong first; JUnit counts them in `recovered_steps` and puts the lines in the test
   case's `<system-out>`; the HTML report labels the step. The verdict and the score do not change.
