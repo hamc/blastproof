@@ -27,6 +27,12 @@ export interface SavedAction {
   value?: string;
   /** Whether the page differed after it, refs aside. */
   changed: boolean;
+  /**
+   * For an answer to a native dialog, the dialog's name as its line showed it,
+   * masked (design answer-native-dialogs, D7). A saved answer is replayed only
+   * on a dialog of that name, and a saved page action never on a dialog.
+   */
+  dialog?: string;
 }
 
 /** How the step closed: on `done`, or on a judgment that passed this claim. */
@@ -98,6 +104,14 @@ export function replayedDecision(
   entry: SavedStep,
   at: number,
   refs: ReadonlyMap<string, SnapshotElement>,
+  /**
+   * The name of the native dialog open now, masked, or `undefined` (design
+   * answer-native-dialogs, D7). A saved answer to "Remove the keyboard?" must
+   * not accept "Delete your account?", a saved page "OK" must not accept a
+   * native confirm, and a saved answer must not click a page button when its
+   * dialog stopped opening.
+   */
+  openDialog?: string,
 ): AgentAction | undefined {
   const saved = entry.actions[at];
   if (saved === undefined) {
@@ -105,6 +119,8 @@ export function replayedDecision(
       ? { action: 'done', reasoning: REPLAYED }
       : { action: 'assert', expectation: entry.close.claim, reasoning: REPLAYED };
   }
+  if ((saved.dialog === undefined) !== (openDialog === undefined)) return undefined;
+  if (saved.dialog !== undefined && normalise(saved.dialog) !== normalise(openDialog)) return undefined;
   const action = saved.action as AgentAction['action'];
   if (saved.role === undefined) return { action, value: saved.value, reasoning: REPLAYED };
   const ref = refOf(saved, refs);
@@ -155,7 +171,8 @@ function isSavedAction(value: unknown): value is SavedAction {
     typeof action.changed === 'boolean' &&
     optionalString(action.role) &&
     optionalString(action.name) &&
-    optionalString(action.value)
+    optionalString(action.value) &&
+    optionalString(action.dialog)
   );
 }
 

@@ -30,11 +30,19 @@ export interface DialogSource {
   url: string;
   message: string;
   type: string;
+  /** The frame that opened it; how an `about:` frame is traced to the page that made it. */
+  frameId?: string;
+}
+
+/** One frame of `Page.getFrameTree`, as much of it as attribution reads. */
+interface FrameTreeNode {
+  frame: { id: string; parentId?: string; url: string };
+  childFrames?: FrameTreeNode[];
 }
 
 interface CdpSessionLike {
-  send(method: 'Page.enable'): Promise<unknown>;
-  on(event: 'Page.javascriptDialogOpening', listener: (event: DialogSource) => void): unknown;
+  send(method: string): Promise<unknown>;
+  on(event: string, listener: (event: never) => void): unknown;
   detach(): Promise<void>;
 }
 
@@ -42,6 +50,55 @@ interface DialogPage {
   on(event: 'dialog', listener: (dialog: DialogLike) => void): unknown;
   off(event: 'dialog', listener: (dialog: DialogLike) => void): unknown;
   context(): { newCDPSession(page: unknown): Promise<CdpSessionLike> };
+}
+
+/**
+ * The page's frames, kept from DevTools events (design answer-native-dialogs,
+ * D5). Kept rather than asked for: `Page.getFrameTree` does not answer while a
+ * native dialog is open, measured, so it is asked once, before any dialog.
+ */
+export class FrameMap {
+  private readonly frames = new Map<string, { parent?: string; url?: string }>();
+
+  load(tree: FrameTreeNode, parent?: string): void {
+    this.frames.set(tree.frame.id, { parent, url: tree.frame.url });
+    for (const child of tree.childFrames ?? []) this.load(child, tree.frame.id);
+  }
+
+  attached(id: string, parent: string | undefined): void {
+    const known = this.frames.get(id);
+    this.frames.set(id, { ...known, parent });
+  }
+
+  navigated(id: string, parent: string | undefined, url: string): void {
+    this.frames.set(id, { parent, url });
+  }
+
+  detached(id: string): void {
+    this.frames.delete(id);
+  }
+
+  /**
+   * The URL a frame's origin is judged by: its own, or for an `about:` frame,
+   * or one created and not yet navigated, the first ancestor's that is not
+   * `about:`. Such a frame inherits the origin of the page that made it, so a
+   * frame of another origin could otherwise open a dialog from a child it
+   * created and be judged as `about:blank`. `undefined` for an unknown frame.
+   */
+  urlFor(id: string): string | undefined {
+    const seen = new Set<string>();
+    let at: string | undefined = id;
+    while (at !== undefined && !seen.has(at)) {
+      seen.add(at);
+      const frame = this.frames.get(at);
+      if (!frame) return undefined;
+      if (frame.url !== undefined && !frame.url.startsWith('about:')) return frame.url;
+      // A page that never left `about:blank`, judged as navigation judges it.
+      if (frame.parent === undefined) return frame.url;
+      at = frame.parent;
+    }
+    return undefined;
+  }
 }
 
 /**
@@ -123,7 +180,10 @@ export class DialogWatch {
   private open: OpenDialog | undefined;
   private seq = 0;
   private readonly openers = new Set<() => void>();
-  private readonly sources: DialogSource[] = [];
+  private sources: (DialogSource & { at: number })[] = [];
+  /** Dialogs still being attributed, so a dismissal can wait for them (finding 6). */
+  private readonly attributing = new Set<Promise<void>>();
+  private closed = false;
   private readonly sourceWaiters = new Set<() => void>();
   /** The rest of each action a dialog interrupted (D4), settled after the answer. */
   private pending: Promise<string | undefined>[] = [];
@@ -133,6 +193,8 @@ export class DialogWatch {
     private readonly allowed: ReadonlySet<string>,
     private readonly onHidden?: (origin: string | undefined) => void,
     private readonly attributionMs = DIALOG_ATTRIBUTION_MS,
+    /** Traces an `about:` frame to the page that made it; without it, such a dialog is unattributed. */
+    private readonly resolveFrame?: (frameId: string) => string | undefined,
   ) {}
 
   get isOpen(): boolean {
@@ -141,14 +203,26 @@ export class DialogWatch {
 
   /** Records the frame Chromium says opened a dialog (D5). */
   noteSource(source: DialogSource): void {
-    this.sources.push(source);
+    this.sources.push({ ...source, at: Date.now() });
     for (const wake of this.sourceWaiters) wake();
   }
 
   /** Playwright's `dialog` event: hold it, or dismiss it unseen (D5). */
-  async receive(dialog: DialogLike): Promise<void> {
+  receive(dialog: DialogLike): Promise<void> {
+    const receiving = this.hold(dialog);
+    this.attributing.add(receiving);
+    void receiving.finally(() => this.attributing.delete(receiving));
+    return receiving;
+  }
+
+  private async hold(dialog: DialogLike): Promise<void> {
     const kind = dialog.type();
     const url = await this.sourceOf(dialog);
+    // Closed while it was being attributed: nobody is left to answer it.
+    if (this.closed) {
+      await dialog.dismiss().catch(() => undefined);
+      return;
+    }
     if (!KINDS.has(kind) || url === undefined || !isOriginAllowed(url, this.allowed)) {
       this.onHidden?.(url === undefined ? undefined : originOf(url));
       await dialog.dismiss().catch(() => undefined);
@@ -167,8 +241,17 @@ export class DialogWatch {
   private async sourceOf(dialog: DialogLike): Promise<string | undefined> {
     const deadline = Date.now() + this.attributionMs;
     while (true) {
+      // A source older than the window belongs to a dialog already given up
+      // on; left in, it could vouch for a later one with the same text.
+      const stale = Date.now() - 2 * this.attributionMs;
+      this.sources = this.sources.filter((source) => source.at >= stale);
       const at = this.sources.findIndex((source) => source.type === dialog.type() && source.message === dialog.message());
-      if (at >= 0) return this.sources.splice(at, 1)[0]!.url;
+      if (at >= 0) {
+        const source = this.sources.splice(at, 1)[0]!;
+        if (!source.url.startsWith('about:')) return source.url;
+        if (source.frameId === undefined || this.resolveFrame === undefined) return undefined;
+        return this.resolveFrame(source.frameId);
+      }
       const left = deadline - Date.now();
       if (left <= 0) return undefined;
       await new Promise<void>((resolve) => {
@@ -240,12 +323,26 @@ export class DialogWatch {
   lines(): string | undefined {
     const open = this.open;
     if (!open) return undefined;
-    const out = [`- alertdialog ${quoted(nameOf(open))} [native ${open.kind}]:`];
+    const out = [
+      `- alertdialog ${quoted(nameOf(open))} [native ${open.kind}]:`,
+      // The judge reads this too: a claim about the page cannot pass on it.
+      '  - text: The page behind this dialog cannot be seen until the dialog is answered.',
+    ];
     for (const control of controlsOf(open)) {
       const value = control.role === 'textbox' && open.value !== '' ? `: ${open.value.replace(/\s*\n\s*/g, ' ')}` : '';
       out.push(`  - ${control.role} ${quoted(control.name)} [ref=${control.ref}]${value}`);
     }
     return out.join('\n');
+  }
+
+  /** The open dialog's name, as its line shows it. */
+  name(): string | undefined {
+    return this.open ? nameOf(this.open) : undefined;
+  }
+
+  /** The kind of the open dialog. */
+  kind(): DialogKind | undefined {
+    return this.open?.kind;
   }
 
   /** The open dialog, as an action's result names it. */
@@ -259,8 +356,10 @@ export class DialogWatch {
    * answers the open dialog, `undefined` when it acts on the page.
    */
   answering(action: AgentAction): DialogAnswer | undefined {
-    if (!this.open || !isDialogRef(action.target?.ref)) return undefined;
-    return this.open.kind === 'alert' ? 'alert' : 'dialog';
+    if (!isDialogRef(action.target?.ref)) return undefined;
+    // A ref of a dialog no longer open still goes to `perform`, which says so,
+    // never to `aria-ref=` on the page.
+    return this.open?.kind === 'alert' ? 'alert' : 'dialog';
   }
 
   /**
@@ -301,6 +400,8 @@ export class DialogWatch {
 
   /** Dismisses a dialog still open, so the page can close or be captured (D8). */
   async dismissOpen(): Promise<void> {
+    // A dialog still being attributed is held a moment later; wait for it.
+    await Promise.all([...this.attributing]);
     const open = this.open;
     if (!open) return;
     this.open = undefined;
@@ -309,6 +410,7 @@ export class DialogWatch {
 
   /** Dismisses what is open and stops listening (D8). */
   async close(): Promise<void> {
+    this.closed = true;
     await this.dismissOpen();
     for (const closer of this.closers.splice(0)) {
       try {
@@ -346,16 +448,33 @@ export async function watchDialogs(
   onHidden?: (origin: string | undefined) => void,
   attributionMs = DIALOG_ATTRIBUTION_MS,
 ): Promise<DialogWatch> {
-  const watch = new DialogWatch(allowed, onHidden, attributionMs);
   const target = page as Partial<DialogPage>;
-  if (typeof target.on !== 'function') return watch;
+  if (typeof target.on !== 'function') return new DialogWatch(allowed, onHidden, attributionMs);
+  let session: CdpSessionLike | undefined;
   try {
-    const session = await target.context!().newCDPSession(page);
-    session.on('Page.javascriptDialogOpening', (source) => watch.noteSource(source));
-    await session.send('Page.enable');
-    watch.onClose(() => session.detach());
+    session = await target.context!().newCDPSession(page);
   } catch {
     // No attribution: D5 dismisses every dialog unseen.
+  }
+  const frames = new FrameMap();
+  const watch = new DialogWatch(allowed, onHidden, attributionMs, session ? (id) => frames.urlFor(id) : undefined);
+  if (session) {
+    watch.onClose(() => session!.detach());
+    try {
+      session.on('Page.javascriptDialogOpening', (source: DialogSource) => watch.noteSource(source));
+      session.on('Page.frameAttached', (event: { frameId: string; parentFrameId?: string }) =>
+        frames.attached(event.frameId, event.parentFrameId),
+      );
+      session.on('Page.frameNavigated', (event: { frame: { id: string; parentId?: string; url: string } }) =>
+        frames.navigated(event.frame.id, event.frame.parentId, event.frame.url),
+      );
+      session.on('Page.frameDetached', (event: { frameId: string }) => frames.detached(event.frameId));
+      await session.send('Page.enable');
+      const { frameTree } = (await session.send('Page.getFrameTree')) as { frameTree: FrameTreeNode };
+      frames.load(frameTree);
+    } catch {
+      // As above.
+    }
   }
   const listener = (dialog: DialogLike): void => void watch.receive(dialog);
   target.on('dialog', listener);

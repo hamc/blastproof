@@ -2,7 +2,7 @@
 
 ## 1. The watch
 
-- [x] 1.1 `src/runner/dialog.ts`: holds a page's open dialog, renders it as snapshot lines with `d<n>` refs, and answers it; unit tests per dialog kind (design D2)
+- [x] 1.1 `src/runner/dialog.ts`: holds a page's open dialog, renders it as snapshot lines with `d<n>b<n>` refs, and answers it; unit tests per dialog kind (design D2)
 - [x] 1.2 Attribution through `Page.javascriptDialogOpening`; a dialog outside the allowed origins, or unattributed, is dismissed and reported once (design D5)
 - [x] 1.3 Dismissal at teardown (design D8)
 

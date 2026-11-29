@@ -16,7 +16,7 @@ import {
 import { referencedEnvVars } from './env.js';
 import { indexRefs, snapshotCutAt, withoutRefs, type FrameBoundary } from './snapshot.js';
 import { StepRecovery, describeAction, type StepHistoryEntry } from './recovery.js';
-import { watchDialogs, type DialogWatch } from './dialog.js';
+import { isDialogRef, watchDialogs, type DialogWatch } from './dialog.js';
 import { withNextCheck } from './authoring.js';
 import {
   replayedDecision,
@@ -400,17 +400,38 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
   // While a native dialog is open it is the snapshot (design
   // answer-native-dialogs, D2): the page behind it cannot be read, and a
   // snapshot started before it opened would never return.
+  // The last page read before a dialog took its place, masked and without
+  // refs, for the note after the answer (D4): whatever opened the dialog, an
+  // action or the page itself, and in whichever step.
+  let lastPageView: string | undefined;
+  let pageBeforeDialog: string | undefined;
   const takeSnapshot = async (page: PageLike): Promise<string> => {
     const shown = dialogs.lines();
-    if (shown !== undefined) return shown;
+    if (shown !== undefined) {
+      pageBeforeDialog ??= lastPageView;
+      return shown;
+    }
     const raced = await dialogs.race(pageSnapshot(page));
-    return raced.opened ? dialogs.lines()! : raced.value;
+    if (raced.opened) {
+      // Settled before the page is read again, so a late snapshot cannot
+      // renumber refs after the next one (second review).
+      dialogs.keep(raced.rest);
+      pageBeforeDialog ??= lastPageView;
+      return dialogs.lines()!;
+    }
+    lastPageView = withoutRefs(mask(raced.value));
+    return raced.value;
   };
   // Every wait for the page first lets the rest of an action a dialog
-  // interrupted finish, and ends when a dialog opens (design D4).
-  const settle = async (): Promise<void> => {
-    await dialogs.drain();
-    if (!dialogs.isOpen) await dialogs.race(waitForSettled(page));
+  // interrupted finish, and ends when a dialog opens (design D4). Returns what
+  // that rest failed with, for the record.
+  const settle = async (): Promise<string | undefined> => {
+    const late = await dialogs.drain();
+    if (!dialogs.isOpen) {
+      const raced = await dialogs.race(waitForSettled(page));
+      if (raced.opened) dialogs.keep(raced.rest);
+    }
+    return late;
   };
 
   const startedAt = Date.now();
@@ -477,12 +498,10 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
     // The page the last successful action was chosen on, until the next
     // snapshot is compared with it (design D2).
     let pageActedOn: string | undefined;
-    // The page an action that opened a native dialog was chosen on, so the
-    // answer's note compares the page behind the dialog with it, not with the
-    // dialog (design answer-native-dialogs, D4). Measured on Haiku: told only
-    // that it dismissed the dialog, it clicked Remove again to reopen it, 5
-    // runs in 5.
-    let pageBeforeDialog: string | undefined;
+    // Whether the last action answered a native dialog, so its note compares
+    // the page behind the dialog with the page before it, not with the dialog
+    // (design answer-native-dialogs, D4). Measured on Haiku: told only that it
+    // dismissed the dialog, it clicked Remove again to reopen it, 5 runs in 5.
     let answeredDialog = false;
     // The step's saved entry while it still works (design
     // replay-the-actions-of-a-passing-step, D1): the source of the next
@@ -519,7 +538,10 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
         // one still mid-navigation (design D1): wait for the page to settle
         // before every snapshot, unconditionally — see `waitForSettled` for
         // why this cannot be applied only to actions believed to navigate.
-        await settle();
+        const late = await settle();
+        if (late !== undefined && lastResult !== undefined) {
+          lastResult += `; after the dialog was answered, the action that opened it failed: ${late}`;
+        }
         // The boundary constrains where the page IS, not only where an action
         // asked to go (design contained-navigation, D1). Checked here, at the
         // one point the page's content crosses into a prompt, because that
@@ -595,7 +617,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
         let action: AgentAction;
         // Whether this decision came from the replay: one that stops working
         // ends the replay and spends none of the step's attempts (design D4).
-        const saved = live === undefined ? undefined : replayedDecision(live, replayAt, refs);
+        const saved = live === undefined ? undefined : replayedDecision(live, replayAt, refs, dialogs.isOpen ? mask(dialogs.name()!) : undefined);
         if (live !== undefined && saved === undefined) endReplay('a saved element is not on the page exactly once');
         const replayed = saved !== undefined;
         if (saved !== undefined) action = saved;
@@ -636,6 +658,24 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
         // Set when a `done` is judged as an `assert`: the record still shows a `done`.
         let judgingDone = false;
         const shown = (): AgentAction => (judgingDone ? { ...action, action: 'done' } : action);
+
+        if (action.action === 'done' && dialogs.isOpen && dialogs.kind() !== 'alert') {
+          // A confirm, prompt or page-leave left open would be dismissed at
+          // teardown, cancelling what the step asked for, and a judgment of
+          // the step would read only the dialog (design D6, second review).
+          lastResult =
+            `refused: ${dialogs.describe()} is still open, so the step was NOT closed: what it opened is not done ` +
+            'until the dialog is answered. Click the dialog button the step calls for.';
+          if (replayed) {
+            endReplay('its saved close came while a dialog was open');
+            lastResult = undefined;
+            continue;
+          }
+          failedAttempts++;
+          emitAction(index, action, lastResult);
+          if (failedAttempts >= maxRetries) throw new StepFailure(lastResult);
+          continue;
+        }
 
         if (action.action === 'done') {
           // A step closes on what was done, not on being declared done (design
@@ -853,8 +893,10 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           // Not a malformed response and not a browser failure — the executor
           // declining. Counted as one failed attempt so a model that insists
           // terminates on the existing retry budget rather than grinding to the
-          // per-step iteration ceiling.
-          failedAttempts++;
+          // per-step iteration ceiling. Except for a dialog that opened after
+          // the snapshot the model chose on, which it could not have known of.
+          const unseenDialog = answers === undefined && dialogs.isOpen && ![...refs.keys()].some(isDialogRef);
+          if (!unseenDialog) failedAttempts++;
           lastResult = refusal;
           emitAction(index, action, refusal);
           if (failedAttempts >= maxRetries) {
@@ -863,6 +905,8 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           continue;
         }
 
+        // The dialog an answer is for, saved with it (design D7).
+        const answeredName = answers === undefined ? undefined : dialogs.name();
         try {
           const performing = performAction(page, action, {
             baseUrl,
@@ -881,15 +925,22 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           let result: string;
           let activated: typeof activates;
           if (raced.opened) {
-            pageBeforeDialog = pageSnap;
             result = `ok: ${describeAction(action)}, which opened ${dialogs.describe()}`;
             activated = activates;
             dialogs.keep(raced.rest.then(() => activates?.activated()));
           } else {
             result = raced.value;
             // Recorded as the button's click only when the press clicked it: Enter
-            // in a field whose own handler takes the key submits nothing.
-            activated = activates !== undefined && (await activates.activated()) ? activates : undefined;
+            // in a field whose own handler takes the key submits nothing. Asked
+            // of the page, so raced too: a submit handler that opens a confirm
+            // after the press returned would hold the question (second review).
+            if (activates === undefined) {
+              activated = undefined;
+            } else {
+              const asked = await dialogs.race(activates.activated());
+              if (asked.opened) dialogs.keep(asked.rest);
+              activated = asked.opened || asked.value ? activates : undefined;
+            }
           }
           if (answers !== undefined) {
             // What the action the dialog interrupted did after the answer.
@@ -921,6 +972,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
             ...(action.target?.name === undefined ? {} : { name: mask(action.target.name) }),
             ...(action.value === undefined ? {} : { value: mask(action.value) }),
             changed: false,
+            ...(answeredName === undefined ? {} : { dialog: mask(answeredName) }),
           });
           if (replayed && live !== undefined) {
             lastReplayed = live.actions[replayAt];
