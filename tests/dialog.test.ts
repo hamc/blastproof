@@ -398,6 +398,9 @@ class DialogPage implements PageLike {
   onSettle: { kind: string; message: string } | undefined;
   /** An alert the page opens once the removal is accepted. */
   chainAlert = false;
+  /** A page button named "OK", and whether it was clicked. */
+  pageOk = false;
+  pageOkClicked = false;
   /** A confirm a press's submit handler opens this long after the press returned. */
   pressOpensAfterMs: number | undefined;
   private dialogListener: ((dialog: DialogLike) => void) | undefined;
@@ -464,12 +467,29 @@ class DialogPage implements PageLike {
 
   snapshot(): string {
     if (this.open) throw new Error('the page was read while a native dialog was open');
-    return this.items.length === 0
-      ? '- paragraph: Your cart is empty.'
-      : this.items.map((item) => `- listitem: ${item}\n  - button "Remove ${item}" [ref=e1]`).join('\n');
+    const ok = this.pageOk ? '\n- button "OK" [ref=e2]' : '';
+    return (
+      (this.items.length === 0
+        ? '- paragraph: Your cart is empty.'
+        : this.items.map((item) => `- listitem: ${item}\n  - button "Remove ${item}" [ref=e1]`).join('\n')) + ok
+    );
   }
 
   locator(selector: string): LocatorLike {
+    if (selector === 'aria-ref=e2' && this.pageOk) {
+      return {
+        count: async () => 1,
+        waitFor: async () => this.blocked(),
+        hover: async () => this.blocked(),
+        fill: async () => this.blocked(),
+        press: async () => this.blocked(),
+        selectOption: async () => this.blocked(),
+        click: async () => {
+          await this.blocked();
+          this.pageOkClicked = true;
+        },
+      };
+    }
     const known = selector === 'aria-ref=e1' && this.items.length > 0;
     return {
       count: async () => (known ? 1 : 0),
@@ -623,6 +643,17 @@ describe('the executor with a native dialog', () => {
     expect(results[1]).toContain('is still open, so the step was NOT closed');
   });
 
+  it('lets a step that names no answer leave the dialog to the next step, by asserting it is shown', async () => {
+    const page = new DialogPage();
+    const result = await run(
+      page,
+      ['click Remove on the Mechanical Keyboard', 'accept the confirmation dialog'],
+      scripted([removeButton, { action: 'assert', expectation: 'a confirm dialog is shown', reasoning: 'r' }, clickRef('d1b1', 'OK'), done]),
+    );
+    expect(result.status).toBe('passed');
+    expect(page.items).toEqual([]);
+  });
+
   it('shows a dialog the page opens on load, and one it opens while the page settles', async () => {
     for (const where of ['onLoad', 'onSettle'] as const) {
       const page = new DialogPage();
@@ -760,13 +791,17 @@ describe('the executor with a native dialog', () => {
     it('does not click a page button with a saved answer when the dialog stopped opening', async () => {
       const page = new DialogPage();
       page.asks = false;
+      page.pageOk = true;
+      // Saved as changing nothing, so only the dialog marker stands between
+      // the saved answer and the page's own OK.
       const result = await replayOf(
         page,
-        [opener, { action: 'click', role: 'button', name: 'OK', changed: true, dialog: message }],
+        [{ ...opener, changed: false }, { action: 'click', role: 'button', name: 'OK', changed: true, dialog: message }],
         scripted([{ action: 'fail', reasoning: 'no dialog' }]),
       );
       expect(result.replay!.ended).toHaveLength(1);
       expect(result.status).toBe('failed');
+      expect(page.pageOkClicked).toBe(false);
     });
   });
 

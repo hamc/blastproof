@@ -90,7 +90,7 @@ An answer is saved with the dialog's name, masked, as `dialog`. Found by role an
 
 ### D8. A dialog left open is dismissed at teardown
 
-A test that ends (pass, fail, budget stop) with a dialog open dismisses it before the page closes, so closing does not wait on it. A dialog left open at the end of a step stays: the next step's first snapshot is the dialog.
+A test that ends (pass, fail, budget stop) with a dialog open dismisses it before the page closes, so closing does not wait on it. A dialog left open at the end of a step stays, and the next step's first snapshot is the dialog. A step leaves one open only by closing on a passing judgment, or with an alert, since `done` is refused while another kind is open (D6). The refusal says how: a step that names the answer clicks it, and one that does not ("click Remove", followed by "accept the confirmation dialog") asserts that the dialog is shown and leaves the answer to the step that names it. Told only to click "the button the step calls for", a model would answer in the first step and leave the second with nothing to do (second review).
 
 ### D9. The judge reads the dialog
 
@@ -103,6 +103,7 @@ The judge gets the dialog's lines without refs, so "verify the app asks before r
 - [An `alert` in a loop] → each one is an action against the step's action limit, so the loop ends the step.
 - [The frame cannot be attributed] → treated as outside the boundary (D5): a dialog lost is a visible failure, a dialog from an unknown origin shown to the model is not.
 - [A model accepts where the step meant to cancel] → the next check judges the page. The cancel-then-confirm test exists to measure it.
+- [A claim about the page judged on the dialog] → the dialog snapshot says the page behind it cannot be seen. Measured on the dialog alone, 3 judgments per model: "verify the app asks before removing the Mechanical Keyboard" passed 3/3 on both; "verify the Mechanical Keyboard is still in the cart", which the dialog cannot establish, failed 3/3 on Haiku and passed 1 in 3 on Luna. It is reached only with a dialog open at a check: one that opened on its own, or one a step left by closing on a judgment. Not closed here; a judge case for it belongs with the next change to the judge, which replays the corpus.
 
 ## Verification
 
@@ -130,4 +131,4 @@ The cross-origin fixture, in real Chromium with a scripted model: the iframe's `
 
 The dogfood suite on Haiku, cold and then warm with replay: Score 100 both times. Cold, 130 calls and 289k tokens, 0 of 46 steps replayed. Warm, 57 calls and 110k tokens, 44 replayed and 2 healed.
 
-The live results above predate the second review's changes (the `text` line, the `done` refusal, the replay binding, `about:` tracing); the unit tests cover those, and the series is run again on the final code before merging.
+After the second review (the `text` line, the `done` refusal, the replay binding, `about:` tracing), on commit ee9ab18: `cart-remove.yaml` 5/5 on Haiku and 5/5 on Luna, none refused; the dogfood suite cold (132 calls, 293k tokens, 0 of 46 replayed) and warm (58 calls, 112k tokens, 44 replayed, 2 healed), Score 100 both times. In real Chromium, a third-party iframe's `about:blank` child calling `alert()` was dismissed unseen and `http://127.0.0.1:4393` reported. The changes after that commit (the refusal's wording, no note over a chained dialog, a late error in the record) do not arise on that test's path, and are covered by unit tests.

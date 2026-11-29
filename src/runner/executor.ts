@@ -540,7 +540,12 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
         // why this cannot be applied only to actions believed to navigate.
         const late = await settle();
         if (late !== undefined && lastResult !== undefined) {
-          lastResult += `; after the dialog was answered, the action that opened it failed: ${late}`;
+          // In the record too, where the model reads (design
+          // tell-the-agent-what-its-action-did, D2).
+          const failed = `; after the dialog was answered, the action that opened it failed: ${mask(late)}`;
+          lastResult += failed;
+          const acted = agentRecord[agentRecord.length - 1];
+          if (acted !== undefined) acted.result += failed;
         }
         // The boundary constrains where the page IS, not only where an action
         // asked to go (design contained-navigation, D1). Checked here, at the
@@ -604,7 +609,13 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
         if (pageActedOn !== undefined) {
           // In the record, not only in `lastResult`: placed after the snapshot,
           // the same note changed nothing on Haiku (design D2, measured).
-          const note = answeredDialog ? dialogAnswerNote(pageActedOn, pageSnap) : pageChangeNote(pageActedOn, pageSnap);
+          // An answer that opened the next dialog closed nothing the model can
+          // see: no note, rather than "the dialog is closed" over a dialog.
+          const note = answeredDialog
+            ? dialogs.isOpen
+              ? undefined
+              : dialogAnswerNote(pageActedOn, pageSnap)
+            : pageChangeNote(pageActedOn, pageSnap);
           answeredDialog = false;
           const acted = agentRecord[agentRecord.length - 1];
           if (note !== undefined && acted !== undefined && lastResult !== undefined) {
@@ -664,8 +675,9 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           // teardown, cancelling what the step asked for, and a judgment of
           // the step would read only the dialog (design D6, second review).
           lastResult =
-            `refused: ${dialogs.describe()} is still open, so the step was NOT closed: what it opened is not done ` +
-            'until the dialog is answered. Click the dialog button the step calls for.';
+            `refused: ${dialogs.describe()} is still open, so the step was NOT closed. If this step says how to ` +
+            'answer it, click that button. If it does not, assert that the dialog is shown, and leave the answer ' +
+            'to the step that names it.';
           if (replayed) {
             endReplay('its saved close came while a dialog was open');
             lastResult = undefined;
