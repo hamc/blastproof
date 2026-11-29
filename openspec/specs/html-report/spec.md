@@ -108,3 +108,10 @@ With replay on, the HTML report SHALL label each step that was replayed and each
 #### Scenario: A healed step
 - **WHEN** a step's replay ended and the model finished the step
 - **THEN** the report shows that step as healed
+
+### Requirement: A recovered step is labelled
+The HTML report SHALL label each recovered step with how many attempts failed and the result of the first one, escaped. A step that is not recovered SHALL carry no such label.
+
+#### Scenario: A recovered step
+- **WHEN** a step passed after a failed judgment
+- **THEN** the report shows the step with a note saying it passed after 1 failed attempt, and what the judgment said

@@ -95,3 +95,14 @@ With replay on, the JUnit report SHALL carry the number of steps replayed, resol
 #### Scenario: Counts
 - **WHEN** a run with replay on replays 21 steps and the model resolves 2, 1 of them healed
 - **THEN** the suite has properties `replayed_steps` 21, `model_steps` 2 and `healed_steps` 1
+
+### Requirement: Recovered steps in the report
+The JUnit report SHALL carry a suite property `recovered_steps` with the number of recovered steps in the run, 0 included. A passing test case with a recovered step SHALL carry a `<system-out>` naming the step, how many attempts failed, and the result of the first one, escaped and masked.
+
+#### Scenario: A run with one recovered step
+- **WHEN** one step of a passing test is recovered
+- **THEN** the suite has `recovered_steps` 1, and that test case's `<system-out>` names the step and its first failure
+
+#### Scenario: A run with none
+- **WHEN** no step is recovered
+- **THEN** the suite has `recovered_steps` 0, and no test case gains a `<system-out>`
