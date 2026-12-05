@@ -1073,23 +1073,110 @@ describe('runCommand uncommitted-work warning', () => {
     expect(errOut()).toContain('mystery.ts  (matched by no routes: or ignore: glob)');
   });
 
-  it('leaves --fail-on-unmapped exiting 0, so the deferred half stays deferred', async () => {
-    // Whether the working tree should *count* is #99's second half and a real
-    // decision. This change reports and gates nothing; that must stay visible.
+  it('blocks --fail-on-unmapped on an unclassified uncommitted file, naming it and every remedy', async () => {
+    // #104: the gate was green on exactly the file it exists to catch.
     await writeProject({ 'cart.yaml': CART_TEST });
     getChangedFilesMock.mockResolvedValue([]);
-    getUncommittedFilesMock.mockResolvedValue(['mystery.ts']);
+    getUncommittedFilesMock.mockResolvedValue(['QA-TRASH.txt']);
 
-    const code = await runCommand({
-      cwd: dir,
-      tags: [],
-      impacted: true,
-      dryRun: true,
-      failOnUnmapped: true,
-    });
+    const code = await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true, failOnUnmapped: true });
+
+    expect(code).toBe(EXIT_FAILED);
+    expect(errOut()).toContain('error: 1 changed file(s) match no routes: or ignore: glob');
+    expect(errOut()).toContain('  QA-TRASH.txt  (uncommitted)');
+    expect(errOut()).toContain('Map them in routes:');
+    expect(errOut()).toContain('stashed or added to .gitignore');
+    // Selection is untouched: the diff alone still decides what runs.
+    expect(out()).toContain('0 test(s) selected');
+  });
+
+  it('blocks a full run the same way, after the tests', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    getChangedFilesMock.mockResolvedValue([]);
+    getUncommittedFilesMock.mockResolvedValue(['QA-TRASH.txt']);
+
+    const code = await runCommand({ cwd: dir, tags: [], impacted: true, failOnUnmapped: true });
+
+    expect(code).toBe(EXIT_FAILED);
+    expect(errOut()).toContain('QA-TRASH.txt  (uncommitted)');
+  });
+
+  it('counts the diff and the working tree together, the diff first', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    getChangedFilesMock.mockResolvedValue(['src/lib/money.ts']);
+    getUncommittedFilesMock.mockResolvedValue(['QA-TRASH.txt']);
+
+    await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true, failOnUnmapped: true });
+
+    expect(errOut()).toContain('error: 2 changed file(s)');
+    expect(errOut()).toContain('  src/lib/money.ts\n  QA-TRASH.txt  (uncommitted)');
+  });
+
+  it('does not block on an uncommitted file a routes: or ignore: glob classifies, or one in the diff', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    await writeFile(
+      path.join(dir, '.blastproof', 'config.yaml'),
+      (await readFile(path.join(dir, '.blastproof', 'config.yaml'), 'utf8')) + 'ignore:\n  - "**/*.md"\n',
+    );
+    // money.ts is unclassified, but it is in the diff, which already counts it once.
+    getChangedFilesMock.mockResolvedValue(['src/lib/money.ts']);
+    getUncommittedFilesMock.mockResolvedValue(['src/cart/discount.ts', 'NOTES.md', 'src/lib/money.ts']);
+
+    const code = await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true, failOnUnmapped: true });
+
+    expect(code).toBe(EXIT_FAILED);
+    expect(errOut()).toContain('error: 1 changed file(s)');
+    expect(errOut()).not.toContain('(uncommitted)');
+    expect(errOut()).not.toContain('stashed');
+  });
+
+  it('passes when the uncommitted files are all classified', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    getChangedFilesMock.mockResolvedValue([]);
+    getUncommittedFilesMock.mockResolvedValue(['src/cart/discount.ts']);
+
+    const code = await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true, failOnUnmapped: true });
 
     expect(code).toBe(EXIT_OK);
-    expect(errOut()).toContain('mystery.ts');
+    expect(errOut()).not.toContain('error:');
+  });
+
+  it('leaves the exit code alone without the flag', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    getChangedFilesMock.mockResolvedValue([]);
+    getUncommittedFilesMock.mockResolvedValue(['QA-TRASH.txt']);
+
+    const code = await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true });
+
+    expect(code).toBe(EXIT_OK);
+    expect(errOut()).toContain('QA-TRASH.txt  (matched by no routes: or ignore: glob)');
+    expect(errOut()).not.toContain('error:');
+  });
+
+  it('blocks the gate, and only the gate, when the working tree cannot be read', async () => {
+    // Design D3: a list that could not be read cannot back "nothing is unclassified".
+    await writeProject({ 'cart.yaml': CART_TEST });
+    getChangedFilesMock.mockResolvedValue([]);
+    getUncommittedFilesMock.mockResolvedValue({ unreadable: 'fatal: index file corrupt' });
+
+    const gated = await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true, failOnUnmapped: true });
+    expect(gated).toBe(EXIT_FAILED);
+    expect(errOut()).toContain('error: --fail-on-unmapped could not read the working tree: fatal: index file corrupt');
+
+    errors.length = 0;
+    const plain = await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true });
+    expect(plain).toBe(EXIT_OK);
+    expect(errOut()).toBe('');
+  });
+
+  it('is inert on a clean tree: the diff alone decides, with the same output (design D5)', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    getChangedFilesMock.mockResolvedValue(['src/cart/discount.ts']);
+
+    const code = await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true, failOnUnmapped: true });
+
+    expect(code).toBe(EXIT_OK);
+    expect(errOut()).toBe('');
   });
 
   it('says nothing on a clean tree', async () => {

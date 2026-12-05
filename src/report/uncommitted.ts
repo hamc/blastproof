@@ -7,9 +7,9 @@ import { emitWarning, type RunWarning } from './warnings.js';
  *
  * `--impacted` selects from `git diff <base>...HEAD`, which sees only commits.
  * A run against a dirty tree therefore reports no affected routes, selects
- * nothing and exits 0 without ever saying what it did not look at (#99) — and
- * `--fail-on-unmapped` cannot catch it, because the guard inspects the changed
- * files the hole already excluded it from.
+ * nothing and exits 0 without ever saying what it did not look at (#99).
+ * `--fail-on-unmapped` reads the diff's files, so it now also counts what
+ * `unclassifiedUncommitted` returns (fail-on-unmapped-sees-the-working-tree).
  *
  * The report names routes and decides nothing (design D2). `-> /login` tells a
  * reader that a journey they have tests for went untested; the file name alone
@@ -29,7 +29,9 @@ import { emitWarning, type RunWarning } from './warnings.js';
  * is what makes it impossible for this warning to disagree with the impact
  * report printed beside it.
  *
- * Non-fatal: no exit code, no selection and no gate changes. `run` passes its
+ * Non-fatal: the warning changes no exit code and no selection. The one gate
+ * that reads the same files is `--fail-on-unmapped`, which takes them from
+ * `unclassifiedUncommitted`, not from this warning. `run` passes its
  * list of warnings so the reports carry it too; `plan` writes no report.
  */
 export function printUncommitted(
@@ -49,15 +51,7 @@ export function uncommittedWarning(
   config: Pick<BlastproofConfig, 'routes' | 'ignore'>,
   baseRef: string,
 ): RunWarning | undefined {
-  const inDiff = new Set(changedFiles.map((file) => file.replace(/\\/g, '/')));
-  const routes = config.routes ?? {};
-  const ignore = config.ignore ?? [];
-
-  const findings = uncommitted
-    .filter((file) => !inDiff.has(file))
-    .map((file) => ({ file, impact: mapImpact([file], routes, ignore) }))
-    .filter(({ impact }) => impact.ignoredFiles.length === 0);
-
+  const findings = classifyUncommitted(uncommitted, changedFiles, config);
   if (findings.length === 0) return undefined;
 
   return {
@@ -73,4 +67,35 @@ export function uncommittedWarning(
     ],
     spaced: true,
   };
+}
+
+/**
+ * The uncommitted files no `routes:` or `ignore:` glob classifies: the ones the
+ * warning names as "matched by no routes: or ignore: glob", and the ones
+ * `--fail-on-unmapped` counts (fail-on-unmapped-sees-the-working-tree D1). One
+ * classification for both, so the warning and the gate cannot disagree.
+ */
+export function unclassifiedUncommitted(
+  uncommitted: string[],
+  changedFiles: string[],
+  config: Pick<BlastproofConfig, 'routes' | 'ignore'>,
+): string[] {
+  return classifyUncommitted(uncommitted, changedFiles, config)
+    .filter(({ impact }) => impact.unmappedFiles.length > 0)
+    .map(({ file }) => file);
+}
+
+/** Uncommitted files outside the diff and outside `ignore:`, each with its impact. */
+function classifyUncommitted(
+  uncommitted: string[],
+  changedFiles: string[],
+  config: Pick<BlastproofConfig, 'routes' | 'ignore'>,
+): { file: string; impact: ReturnType<typeof mapImpact> }[] {
+  const inDiff = new Set(changedFiles.map((file) => file.replace(/\\/g, '/')));
+  const routes = config.routes ?? {};
+  const ignore = config.ignore ?? [];
+  return uncommitted
+    .filter((file) => !inDiff.has(file))
+    .map((file) => ({ file, impact: mapImpact([file], routes, ignore) }))
+    .filter(({ impact }) => impact.ignoredFiles.length === 0);
 }

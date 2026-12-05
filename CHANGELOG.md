@@ -5,6 +5,16 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Changed
+
+- **`--fail-on-unmapped` counts an unclassified file that is not committed yet**
+  ([#104](https://github.com/hamc/blastproof/issues/104)). It read only the diff between commits, so
+  a changed file no `routes:` or `ignore:` glob classifies, still uncommitted, was named in a
+  warning and the gate exited 0. It now blocks on that file, named as uncommitted. A local run with
+  the flag on a dirty tree can exit 1 where it exited 0. A file `routes:` maps does not block, and
+  neither does a clean tree, so CI is unchanged. With the flag, a working tree that cannot be read
+  blocks too. Selection does not change.
+
 ## [0.36.0] — 2026-11-29
 
 Minor. One change reaches a run that changes nothing: a native `confirm()`, `alert()` or `prompt()`

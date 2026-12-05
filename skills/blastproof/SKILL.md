@@ -171,7 +171,7 @@ Map each glob to the routes its changes endanger, then close the loop:
 blastproof run --impacted --fail-on-unmapped --dry-run
 ```
 
-That reports every changed file no glob classifies. It needs no browser and no key. `--fail-on-unmapped` **requires** `--impacted` — on its own it exits 2, because without a diff there is nothing to classify.
+That reports every changed file no glob classifies, including files not yet committed, so the files `init` just wrote under `.blastproof/` are among them until a glob covers them. That is not a fault: the first pull request would be blocked in CI by the same files. It needs no browser and no key. `--fail-on-unmapped` **requires** `--impacted` — on its own it exits 2, because without a diff there is nothing to classify.
 
 `ignore:` has a boundary that matters when answering what it reports: the cheapest way to make this check green is the one that silences it permanently.
 

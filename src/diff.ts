@@ -58,12 +58,14 @@ export async function getChangedFiles(
  * A rename contributes both of its paths (`from` and `to`): a page that moved
  * changes what covers the route it left as much as the route it arrived at.
  *
- * Resolves to `[]` rather than throwing (design D7). Callers reach this after
- * `getChangedFiles` has already succeeded, so the repository exists and the ref
- * resolved; a failure past that point belongs to a warning, and a warning must
- * never be the thing that ends a run.
+ * Resolves to `{ unreadable }` rather than throwing (design D7). Callers reach
+ * this after `getChangedFiles` has already succeeded, so the repository exists
+ * and the ref resolved. The warning reads a failure as nothing to report, since
+ * a warning must never end a run. `--fail-on-unmapped` reads it as a block,
+ * because a list it could not read cannot back its claim that nothing is
+ * unclassified (fail-on-unmapped-sees-the-working-tree D3).
  */
-export async function getUncommittedFiles(cwd: string = process.cwd()): Promise<string[]> {
+export async function getUncommittedFiles(cwd: string = process.cwd()): Promise<UncommittedFiles> {
   try {
     const status = await simpleGit(cwd).status();
     const paths = new Set<string>();
@@ -74,7 +76,16 @@ export async function getUncommittedFiles(cwd: string = process.cwd()): Promise<
       if (from) paths.add(from.replace(/\\/g, '/'));
     }
     return [...paths].sort();
-  } catch {
-    return [];
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { unreadable: message.split(/\r?\n/).find((line) => line.trim() !== '')?.trim() ?? 'git status failed' };
   }
+}
+
+/** The working tree's changed paths, or why they could not be read. */
+export type UncommittedFiles = string[] | { unreadable: string };
+
+/** The paths of `files`, or none when the working tree could not be read. */
+export function uncommittedPaths(files: UncommittedFiles): string[] {
+  return Array.isArray(files) ? files : [];
 }

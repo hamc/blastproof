@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { simpleGit, type SimpleGit } from 'simple-git';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DiffError, getChangedFiles, getUncommittedFiles } from '../src/diff.js';
+import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../src/diff.js';
 
 let dir: string;
 let git: SimpleGit;
@@ -140,12 +140,17 @@ describe('getUncommittedFiles', () => {
     await expect(getUncommittedFiles(dir)).resolves.toEqual([]);
   });
 
-  it('resolves empty rather than throwing outside a repository', async () => {
+  it('resolves to the failure rather than throwing outside a repository', async () => {
     // Design D7: a warning is an accessory to a run that has already computed
-    // its diff, and must never be the thing that ends it.
+    // its diff, and must never be the thing that ends it. The gate needs to
+    // know the tree was not read (fail-on-unmapped-sees-the-working-tree D3),
+    // so the failure is returned, on one line.
     const loose = await mkdtemp(path.join(tmpdir(), 'blastproof-norepo-'));
     try {
-      await expect(getUncommittedFiles(loose)).resolves.toEqual([]);
+      const result = await getUncommittedFiles(loose);
+      expect(result).toEqual({ unreadable: expect.stringMatching(/not a git repository/i) });
+      expect(uncommittedPaths(result)).toEqual([]);
+      expect((result as { unreadable: string }).unreadable).not.toContain('\n');
     } finally {
       await rm(loose, { recursive: true, force: true });
     }

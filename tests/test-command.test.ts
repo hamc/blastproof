@@ -7,6 +7,7 @@ import { DiffError } from '../src/diff.js';
 const {
   launchMock,
   getChangedFilesMock,
+  getUncommittedFilesMock,
   createBrainMock,
   createPlannerMock,
   generateForRouteMock,
@@ -14,6 +15,7 @@ const {
 } = vi.hoisted(() => ({
   launchMock: vi.fn(),
   getChangedFilesMock: vi.fn(),
+  getUncommittedFilesMock: vi.fn(),
   createBrainMock: vi.fn(),
   createPlannerMock: vi.fn(),
   generateForRouteMock: vi.fn(),
@@ -31,7 +33,7 @@ vi.mock('../src/runner/executor.js', async (importOriginal) => {
 
 vi.mock('../src/diff.js', async (importOriginal) => {
   const original = await importOriginal<typeof import('../src/diff.js')>();
-  return { ...original, getChangedFiles: getChangedFilesMock };
+  return { ...original, getChangedFiles: getChangedFilesMock, getUncommittedFiles: getUncommittedFilesMock };
 });
 
 vi.mock('../src/llm/brain.js', async (importOriginal) => {
@@ -84,6 +86,8 @@ beforeEach(async () => {
   errors = [];
   launchMock.mockReset();
   getChangedFilesMock.mockReset();
+  getUncommittedFilesMock.mockReset();
+  getUncommittedFilesMock.mockResolvedValue([]);
   createBrainMock.mockReset();
   createPlannerMock.mockReset();
   generateForRouteMock.mockReset();
@@ -171,6 +175,16 @@ describe('testCommand', () => {
     expect(launchMock).not.toHaveBeenCalled();
     expect(generateForRouteMock).not.toHaveBeenCalled();
     expect(out()).toContain('Nothing to generate');
+  });
+
+  it('blocks on an unclassified uncommitted file with --fail-on-unmapped, as run does', async () => {
+    // fail-on-unmapped-sees-the-working-tree: `test` hands the flag to `run`.
+    await writeProject({ 'cart.yaml': CART_TEST });
+    getChangedFilesMock.mockResolvedValue([]);
+    getUncommittedFilesMock.mockResolvedValue(['QA-TRASH.txt']);
+
+    expect(await testCommand({ cwd: dir, failOnUnmapped: true })).toBe(EXIT_FAILED);
+    expect(errOut()).toContain('QA-TRASH.txt  (uncommitted)');
   });
 
   it('never executes a generated draft', async () => {
