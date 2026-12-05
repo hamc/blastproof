@@ -29,9 +29,9 @@ Wherever the system computes a diff for impact selection, it SHALL also inspect 
 
 The report SHALL name each such file together with the routes the `routes:` mapping gives it, or SHALL state that no `routes:` or `ignore:` glob classified it. It SHALL be written as a warning, separate from the impact report.
 
-The report SHALL NOT change what is selected, any exit code, or any gate. A file the config's `ignore:` declares irrelevant SHALL NOT be reported, and neither SHALL a file already present in the diff, whose routes are selected regardless.
+The report SHALL NOT change what is selected or any exit code. The one gate that reads the same files is `--fail-on-unmapped`, as its own requirement states. A file the config's `ignore:` declares irrelevant SHALL NOT be reported, and neither SHALL a file already present in the diff, whose routes are selected regardless.
 
-Being unable to read the working tree SHALL NOT fail the run; the system reports nothing in that case.
+Being unable to read the working tree SHALL NOT fail the run on its own account; the report says nothing in that case.
 
 #### Scenario: Uncommitted work is named, with its routes
 - **WHEN** a file mapped to `/login` has uncommitted changes and `--impacted` is run against a base whose diff does not contain it
@@ -54,5 +54,5 @@ Being unable to read the working tree SHALL NOT fail the run; the system reports
 - **THEN** no warning is produced on any path, which is the case every CI checkout produces
 
 #### Scenario: The gate is unchanged
-- **WHEN** `--fail-on-unmapped` runs against a dirty working tree whose diff contains no unclassified file
-- **THEN** the exit code is unchanged by this requirement, and the warning is the only new output
+- **WHEN** `--impacted` runs against a dirty working tree without `--fail-on-unmapped`
+- **THEN** the exit code is unchanged, and the warning is the only new output; with the flag, `--fail-on-unmapped`'s own requirement decides

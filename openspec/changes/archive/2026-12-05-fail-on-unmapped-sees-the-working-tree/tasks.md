@@ -18,4 +18,4 @@
 - [x] 3.2 `skills/blastproof/SKILL.md` step 8 and `references/cli.md`: the check includes uncommitted files, including the ones `init` just wrote, and how to resolve them (design D2)
 - [x] 3.3 `CHANGELOG.md`: the behaviour change for a local run on a dirty tree
 - [x] 3.4 `npm run build`, `npm run typecheck`, `npm test` pass
-- [ ] 3.5 Archive in the same pull request, as its own commit
+- [x] 3.5 Archive in the same pull request, as its own commit
