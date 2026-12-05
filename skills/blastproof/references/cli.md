@@ -34,7 +34,7 @@ Executes tests and reports a priority-weighted score.
 | `--min-score <n>` | exit 1 below this score; 0–100 |
 | `--junit [path]` | write a JUnit report; the path is optional and defaults to `.blastproof/reports/<session>/junit.xml` |
 | `--html [path]` | write a self-contained HTML report; the path is optional and defaults to `.blastproof/reports/<session>/report.html`. If the run referenced any `{{env.*}}` value, failure screenshots are linked instead of embedded |
-| `--fail-on-unmapped` | exit 1 when a changed file matches neither `routes:` nor `ignore:`. **Requires `--impacted`** — without it the run exits 2 |
+| `--fail-on-unmapped` | exit 1 when a changed file matches neither `routes:` nor `ignore:`, committed or not: an uncommitted file counts too. **Requires `--impacted`** — without it the run exits 2 |
 | `--fail-on-authoring` | turn authoring warnings into exit 1 |
 | `--concurrency <n>` | tests in parallel; **default 1, and raising it is a decision for whoever knows the suite** — these are journeys against one running app, so two tests that write to it can see each other's data |
 | `--replay` · `--no-replay` | repeat the saved actions of the steps of a test that passed last time instead of asking the model, or ask it for everything; off by default. Verdicts are never saved: a step that closed on a judgment is judged again. A step with no check closes on any page change, so a step that must not pass that way names its outcome. In CI, carry `.blastproof/cache/` between runs, or nothing saved is there to replay |

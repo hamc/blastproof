@@ -216,7 +216,9 @@ blastproof run --impacted --base main --min-score 80
 **Coverage as well as correctness.** `--fail-on-unmapped` is additive rather
 than part of the score: a run can meet `--min-score` and still be blocked here,
 because *"the tests I ran passed"* and *"something changed that nobody
-classified"* are different claims about a pull request.
+classified"* are different claims about a pull request. It also reads the
+working tree, so a file written by an earlier step of the job and not ignored by
+git counts as changed; run blastproof before such a step, or ignore what it writes.
 
 ```bash
 blastproof run --impacted --base main --min-score 80 --fail-on-unmapped

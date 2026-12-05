@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { authenticate, AuthError, contextOptions, seedContext, type AuthSession, type BrowserLike } from '../auth.js';
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
-import { DiffError, getChangedFiles, getUncommittedFiles } from '../diff.js';
+import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../diff.js';
 import { mapImpact } from '../impact.js';
 import { printUncommitted } from '../report/uncommitted.js';
 import { createBrain, createPlanner } from '../llm/brain.js';
@@ -117,7 +117,7 @@ async function resolveTargets(
 
   // Same terms as `run` (design D2). Reached only on the diff-driven path: with
   // explicit --route there is no diff, so there is nothing it could have missed.
-  printUncommitted(await getUncommittedFiles(options.cwd), changedFiles, config, base);
+  printUncommitted(uncommittedPaths(await getUncommittedFiles(options.cwd)), changedFiles, config, base);
 
   // Re-run the glob match per route so each generation prompt sees only the files
   // that made *that* route impacted (design D3), not the whole changed set.

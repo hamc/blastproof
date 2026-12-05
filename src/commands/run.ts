@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { authenticate, AuthError, contextOptions, seedContext, type AuthSession, type BrowserLike } from '../auth.js';
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
-import { DiffError, getChangedFiles, getUncommittedFiles } from '../diff.js';
+import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../diff.js';
 import { mapImpact, type ImpactResult } from '../impact.js';
 import { createBrain } from '../llm/brain.js';
 import { createModel, MissingApiKeyError, timeoutSeconds } from '../llm/provider.js';
@@ -16,7 +16,7 @@ import { printPreflightFailures, runPreflight } from '../preflight.js';
 import { renderHtml, writeHtml } from '../report/html.js';
 import { loadReplay, replayFile, replaySummary, saveReplay, stepsToSave } from '../runner/replay.js';
 import { renderJUnit, writeJUnit, type SkippedCase } from '../report/junit.js';
-import { printUncommitted } from '../report/uncommitted.js';
+import { printUncommitted, unclassifiedUncommitted } from '../report/uncommitted.js';
 import { recoveredLines } from '../report/recovered.js';
 import { emitWarning, hiddenDialogWarning, hiddenFrameWarning, type RunWarning } from '../report/warnings.js';
 import { computeScore, formatIncompleteLine, scoreOf, formatScoreLine, formatSpendLine } from '../report/score.js';
@@ -102,8 +102,9 @@ export interface RunOptions extends TestFilters, BudgetFlags {
   /** Write an HTML report: `true` for the session-directory default, or an explicit path. */
   html?: string | boolean;
   /**
-   * Fail the run when the diff contains a file matching neither a `routes:` glob
-   * nor an `ignore:` glob. Additive to `--min-score`: a run can verify what it
+   * Fail the run when the diff, or the working tree beside it, contains a file
+   * matching neither a `routes:` glob nor an `ignore:` glob
+   * (fail-on-unmapped-sees-the-working-tree). Additive to `--min-score`: a run can verify what it
    * selected and still be blocked by a change nobody has classified (design D4).
    */
   failOnUnmapped?: boolean;
@@ -486,7 +487,7 @@ async function finalize(
   nearMissedSecrets: string[],
   warnings: RunWarning[],
   durationMs: number,
-  impact?: ImpactResult,
+  unclassified?: Unclassified,
   incomplete?: RunStoppedError,
   spend?: BudgetSpend,
   firstJudgeLog?: FirstJudgeLog,
@@ -558,7 +559,7 @@ async function finalize(
   // happened to finish before the stop.
   if (incomplete) return EXIT_FAILED;
 
-  if (reportUnclassified(options, impact)) return EXIT_FAILED;
+  if (reportUnclassified(options, unclassified)) return EXIT_FAILED;
 
   if (options.minScore !== undefined) {
     return computeScore(results) >= options.minScore ? EXIT_OK : EXIT_FAILED;
@@ -566,24 +567,46 @@ async function finalize(
   return results.some((result) => result.status === 'failed') ? EXIT_FAILED : EXIT_OK;
 }
 
-/** Prints the --dry-run selection plan; no browser is launched and no LLM is called. */
+/**
+ * The changed files no `routes:` or `ignore:` glob classifies: the diff's, and
+ * the working tree's that the diff left out. `unreadable` is set when the
+ * working tree could not be read.
+ */
+interface Unclassified {
+  diff: string[];
+  uncommitted: string[];
+  unreadable?: string;
+}
+
 /**
  * Additive, unlike --min-score (design D4): "the tests I ran passed" and
  * "something changed that nobody has classified" are different claims. Returns
  * true when the run is blocked. Shared with --dry-run, which bypassed it — and a
  * keyless, browserless pre-flight is the worst place for a false green.
  */
-function reportUnclassified(options: RunOptions, impact: ImpactResult | undefined): boolean {
-  const unclassified = options.failOnUnmapped ? (impact?.unmappedFiles ?? []) : [];
-  if (unclassified.length === 0) return false;
+function reportUnclassified(options: RunOptions, unclassified: Unclassified | undefined): boolean {
+  if (!options.failOnUnmapped || !unclassified) return false;
+  // A list that could not be read cannot back "nothing is unclassified"
+  // (fail-on-unmapped-sees-the-working-tree D3).
+  const unreadable = unclassified.unreadable !== undefined;
+  if (unreadable) {
+    console.error(`error: --fail-on-unmapped could not read the working tree: ${unclassified.unreadable}`);
+    console.error('Run `git status` to see why, or run without --fail-on-unmapped.');
+  }
+  const { diff, uncommitted } = unclassified;
+  if (diff.length + uncommitted.length === 0) return unreadable;
   console.error(
-    `error: ${unclassified.length} changed file(s) match no routes: or ignore: glob, ` +
+    `error: ${diff.length + uncommitted.length} changed file(s) match no routes: or ignore: glob, ` +
       'so their blast radius is unknown:',
   );
-  for (const file of unclassified) console.error(`  ${file}`);
+  for (const file of diff) console.error(`  ${file}`);
+  for (const file of uncommitted) console.error(`  ${file}  (uncommitted)`);
   console.error(
     'Map them in routes: if they can affect a page, or list them in ignore: if they cannot.',
   );
+  if (uncommitted.length > 0) {
+    console.error('An uncommitted file that is not part of this change can be stashed or added to .gitignore.');
+  }
   return true;
 }
 
@@ -740,6 +763,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
 
   // Impact analysis fails fast (usage error) before any browser launch.
   let impact: ImpactResult | undefined;
+  let unclassified: Unclassified | undefined;
   let changedCount = 0;
   if (impacted) {
     let changedFiles: string[];
@@ -759,7 +783,15 @@ export async function runCommand(options: RunOptions): Promise<number> {
     // call site the drift warning uses: that rule is about a single command's
     // branches, and `plan` computes its own diff independently. Both sites call
     // this so "no affected routes" can never be read as "nothing was looked at".
-    printUncommitted(await getUncommittedFiles(options.cwd), changedFiles, config, base, warnings);
+    const uncommitted = await getUncommittedFiles(options.cwd);
+    printUncommitted(uncommittedPaths(uncommitted), changedFiles, config, base, warnings);
+    // The gate counts what the warning calls unclassified, from the same
+    // classification (fail-on-unmapped-sees-the-working-tree D1).
+    unclassified = {
+      diff: impact.unmappedFiles,
+      uncommitted: unclassifiedUncommitted(uncommittedPaths(uncommitted), changedFiles, config),
+      ...(Array.isArray(uncommitted) ? {} : { unreadable: uncommitted.unreadable }),
+    };
   }
 
   const testsDir = path.join(options.cwd, TESTS_RELATIVE_DIR);
@@ -849,7 +881,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
       for (const broken of results) console.error(`  ${broken.file}: ${broken.reason ?? 'invalid'}`);
       return EXIT_FAILED;
     }
-    return reportUnclassified(options, impact) ? EXIT_FAILED : EXIT_OK;
+    return reportUnclassified(options, unclassified) ? EXIT_FAILED : EXIT_OK;
   }
 
   const sessionDir = path.join(options.cwd, '.blastproof', 'reports', sessionId());
@@ -861,7 +893,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
       impact ? 'No impacted tests to run.' : 'No tests matched the given filters.',
     );
     // Nothing executed, so nothing was captured: there is no screenshot to withhold.
-    return finalize(results, selection.unroutedSkipped, options, sessionDir, false, [], warnings, Date.now() - startedAt, impact);
+    return finalize(results, selection.unroutedSkipped, options, sessionDir, false, [], warnings, Date.now() - startedAt, unclassified);
   }
 
   // Fail fast on a missing API key before launching any browser (spec: llm-providers),
@@ -1071,7 +1103,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
     runMask.nearMissedVariables(),
     warnings,
     Date.now() - startedAt,
-    impact,
+    unclassified,
     incomplete,
     // The command that constructed the budget is the one that reports it
     // (design report-what-it-spent, D2). `test` hands one budget to both of its
