@@ -24,7 +24,7 @@ export interface TestOptions extends BudgetFlags {
   html?: string | boolean;
   /** Persist generated drafts instead of previewing them. */
   write?: boolean;
-  /** Fail when the diff contains a file matching neither routes: nor ignore:. */
+  /** Fail when a changed file, committed or not, matches neither routes: nor ignore:. */
   failOnUnmapped?: boolean;
   /** Fail when a step enters a value but names none. */
   failOnAuthoring?: boolean;

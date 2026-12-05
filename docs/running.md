@@ -52,7 +52,7 @@ Every changed file lands in one of three buckets: it matches `routes:` and contr
 
 It says so rather than leaving you to notice. Any working-tree change the diff excluded is named on stderr, with the routes it maps to, on `run --impacted` and `plan --base` alike. It changes nothing about what is selected, and on its own no exit code. Files your `ignore:` globs already cover stay silent, and so do files already in the diff, whose routes are selected either way.
 
-`--fail-on-unmapped` counts those that match no glob, alongside the diff's own, and names them as uncommitted. A file `routes:` maps does not block, since it has been classified. An uncommitted file that is not part of your change can be stashed or added to `.gitignore`. If the working tree cannot be read, the flag blocks rather than pass on a list it never saw. In CI the checkout is clean, so this adds nothing there.
+`--fail-on-unmapped` counts those that match no glob, alongside the diff's own, and names them as uncommitted. A file `routes:` maps does not block, since it has been classified. An uncommitted file that is not part of your change can be stashed or added to `.gitignore`. If the working tree cannot be read, the flag blocks rather than pass on a list it never saw. A clean checkout in CI adds nothing here, but a step before blastproof that writes a file git does not ignore (an install that rewrites a lockfile, a build, codegen) now counts.
 
 **Nothing is ignored by default**, on purpose: a default that guesses on your behalf would hide the first files worth thinking about. The flag is additive — a run can meet `--min-score` and still be blocked here, because "the tests I ran passed" and "something changed that nobody classified" are different claims.
 

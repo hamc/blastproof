@@ -1174,9 +1174,13 @@ describe('runCommand uncommitted-work warning', () => {
     getChangedFilesMock.mockResolvedValue(['src/cart/discount.ts']);
 
     const code = await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true, failOnUnmapped: true });
-
     expect(code).toBe(EXIT_OK);
     expect(errOut()).toBe('');
+    const gated = out();
+
+    logs.length = 0;
+    await runCommand({ cwd: dir, tags: [], impacted: true, dryRun: true });
+    expect(gated).toBe(out());
   });
 
   it('says nothing on a clean tree', async () => {

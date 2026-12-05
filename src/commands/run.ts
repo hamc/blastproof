@@ -102,8 +102,9 @@ export interface RunOptions extends TestFilters, BudgetFlags {
   /** Write an HTML report: `true` for the session-directory default, or an explicit path. */
   html?: string | boolean;
   /**
-   * Fail the run when the diff contains a file matching neither a `routes:` glob
-   * nor an `ignore:` glob. Additive to `--min-score`: a run can verify what it
+   * Fail the run when the diff, or the working tree beside it, contains a file
+   * matching neither a `routes:` glob nor an `ignore:` glob
+   * (fail-on-unmapped-sees-the-working-tree). Additive to `--min-score`: a run can verify what it
    * selected and still be blocked by a change nobody has classified (design D4).
    */
   failOnUnmapped?: boolean;
@@ -590,6 +591,7 @@ function reportUnclassified(options: RunOptions, unclassified: Unclassified | un
   const unreadable = unclassified.unreadable !== undefined;
   if (unreadable) {
     console.error(`error: --fail-on-unmapped could not read the working tree: ${unclassified.unreadable}`);
+    console.error('Run `git status` to see why, or run without --fail-on-unmapped.');
   }
   const { diff, uncommitted } = unclassified;
   if (diff.length + uncommitted.length === 0) return unreadable;

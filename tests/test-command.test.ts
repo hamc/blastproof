@@ -187,6 +187,27 @@ describe('testCommand', () => {
     expect(errOut()).toContain('QA-TRASH.txt  (uncommitted)');
   });
 
+  it('blocks after executing the impacted tests, on the full-run path', async () => {
+    // The gate after the tests ran is the CI path; the dry run and the empty
+    // selection reach a different call site.
+    await writeProject({ 'cart.yaml': CART_TEST });
+    getChangedFilesMock.mockResolvedValue(['src/cart/discount.ts']);
+    getUncommittedFilesMock.mockResolvedValue(['QA-TRASH.txt']);
+
+    expect(await testCommand({ cwd: dir, failOnUnmapped: true })).toBe(EXIT_FAILED);
+    expect(executeTestMock).toHaveBeenCalledTimes(1);
+    expect(errOut()).toContain('QA-TRASH.txt  (uncommitted)');
+  });
+
+  it('blocks after executing the impacted tests on an unclassified file in the diff', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    getChangedFilesMock.mockResolvedValue(['src/cart/discount.ts', 'src/lib/money.ts']);
+
+    expect(await testCommand({ cwd: dir, failOnUnmapped: true })).toBe(EXIT_FAILED);
+    expect(executeTestMock).toHaveBeenCalledTimes(1);
+    expect(errOut()).toContain('  src/lib/money.ts');
+  });
+
   it('never executes a generated draft', async () => {
     await writeProject();
     getChangedFilesMock.mockResolvedValue(['src/settings/flags.ts']);
