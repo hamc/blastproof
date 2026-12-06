@@ -143,6 +143,19 @@ interface OpenDialog {
 /** How a dialog's answer is treated by the step's rules (D6). */
 export type DialogAnswer = 'alert' | 'dialog';
 
+/**
+ * Whether a snapshot is a native dialog, as `DialogWatch.lines()` writes one
+ * (design judge-a-dialog-for-what-it-shows, D2). Read from the first line:
+ * an ARIA snapshot prints a page element's name in quotes and only the
+ * attributes Playwright knows, so `[native confirm]` after the name cannot
+ * come from a page. A forgery would only add a question that can fail a
+ * judgment, never pass one.
+ */
+export function isDialogSnapshot(snapshot: string): boolean {
+  const first = snapshot.split('\n', 1)[0] ?? '';
+  return /^- alertdialog "(?:[^"\\]|\\.)*" \[native (?:alert|confirm|prompt|beforeunload)\]:$/.test(first);
+}
+
 function quoted(text: string): string {
   // As the snapshot prints a name, on one line.
   return `"${text.replace(/\s*\n\s*/g, ' ').replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;

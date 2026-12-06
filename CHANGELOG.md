@@ -16,6 +16,17 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
   ignore (an install that rewrites a lockfile, a build, codegen) now counts. With the flag, a working tree that cannot be read
   blocks too. Selection does not change.
 
+### Fixed
+
+- **A check about the page no longer passes on a native dialog alone**
+  ([#218](https://github.com/hamc/blastproof/issues/218)). While a `confirm()`, `alert()` or
+  `prompt()` is open, the page behind it cannot be seen, and the snapshot is the dialog. Judged then,
+  "verify the Mechanical Keyboard is still in the cart" passed 1 time in 5 on `gpt-6-luna`, on the
+  claim that the dialog named the keyboard. The judge now says whether a step's outcome would be
+  seen on the dialog or on the page, and a judgment about the page fails until the dialog is
+  answered. A step about the dialog itself ("verify the app asks before removing …") still passes.
+  The first judge is not asked about a dialog. A judgment of an ordinary page is unchanged.
+
 ## [0.36.0] — 2026-11-29
 
 Minor. One change reaches a run that changes nothing: a native `confirm()`, `alert()` or `prompt()`

@@ -14,10 +14,12 @@ import {
 import { ModelCallTimeoutError, ProviderRefusedError, type CallUsage, type RunBudget } from '../runner/budget.js';
 import { MAX_DECISION_CHARS, type FirstJudge } from './decision.js';
 import { labelledVariables, placeholdersAsLabels, redactionLabel } from '../runner/env.js';
+import { isDialogSnapshot } from '../runner/dialog.js';
 import type { StepHistoryEntry } from '../runner/recovery.js';
 import {
   agentActionSchema,
   parseAgentAction,
+  assertDialogJudgmentSchema,
   assertJudgmentSchema,
   generatedTestSchema,
   type AgentAction,
@@ -320,9 +322,29 @@ export function createBrain(
       }));
       const judgedStep = placeholdersAsLabels(step);
       const claim = placeholdersAsLabels(expectation);
-      const prompt = assertUserPrompt(judgedStep, claim, snapshot, asJudged);
+      // A native dialog hides the page behind it (design
+      // judge-a-dialog-for-what-it-shows): its own schema and paragraph, and
+      // no first judge, which would pass without saying where it looked (D3).
+      const dialog = isDialogSnapshot(snapshot);
+      const prompt = assertUserPrompt(judgedStep, claim, snapshot, asJudged, dialog);
       const label = (judgment: AssertJudgment) =>
         secretMismatch(judgedStep, snapshot, asJudged, usedEarlier ?? [], judgment);
+      if (dialog) {
+        const result = await countedGenerate(generate, budget, {
+          model,
+          schema: assertDialogJudgmentSchema,
+          system: assertSystemPrompt(),
+          prompt,
+          temperature: 0,
+        });
+        const parsed = assertDialogJudgmentSchema.safeParse(result.object);
+        if (!parsed.success) {
+          throw new MalformedModelOutputError(
+            `Model returned an invalid assert judgment: ${parsed.error.issues[0]?.message ?? 'unknown'}`,
+          );
+        }
+        return label(behindTheDialog(parsed.data));
+      }
       if (firstJudge) {
         // Inside `judge()`, so every caller gets it: the re-observation and the
         // login check too (design a-decision-model-judges-first, D5).
@@ -345,6 +367,20 @@ export function createBrain(
       return label(parsed.data);
     },
   };
+}
+
+/** The reason a judgment on a native dialog fails when its outcome concerns the page. */
+export const BEHIND_THE_DIALOG =
+  'the page behind the native dialog cannot be seen until the dialog is answered, so this step cannot be judged now';
+
+/**
+ * A judgment on a native dialog whose outcome concerns the page fails, whatever
+ * the model decided (design judge-a-dialog-for-what-it-shows, D1). It can turn
+ * a pass into a failure and never the reverse.
+ */
+export function behindTheDialog(judgment: AssertJudgment): AssertJudgment {
+  if (judgment.seen !== 'page') return judgment;
+  return { ...judgment, pass: false, reason: `${BEHIND_THE_DIALOG}. (The judge had said: ${judgment.reason})` };
 }
 
 /**

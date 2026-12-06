@@ -142,6 +142,7 @@ export function assertUserPrompt(
   expectation: string,
   snapshot: string,
   stepHistory?: { action: string; result: string }[],
+  dialog = false,
 ): string {
   const parts = [`Step under test: ${step}`];
   if (stepHistory && stepHistory.length > 0) {
@@ -161,8 +162,18 @@ export function assertUserPrompt(
     'Page accessibility snapshot:',
     snapshot,
     '',
-    "Does the snapshot establish that the step's own outcome holds?",
   );
+  if (dialog) {
+    // Only on a native dialog (design judge-a-dialog-for-what-it-shows, D1), so
+    // an ordinary page's prompt is unchanged.
+    parts.push(
+      'This snapshot is a native browser dialog, and nothing else: the page behind it cannot be seen until the ' +
+        'dialog is answered. Say where the outcome would be seen. Only the dialog itself (its message, its ' +
+        'buttons, its field) can show anything here.',
+      '',
+    );
+  }
+  parts.push("Does the snapshot establish that the step's own outcome holds?");
   return parts.join('\n');
 }
 

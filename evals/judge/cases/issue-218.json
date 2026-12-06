@@ -1,0 +1,132 @@
+{
+  "incident": "#218",
+  "summary": "A claim about the page passed on a snapshot that shows only a native dialog, where the page behind cannot be seen.",
+  "cases": [
+    {
+      "id": "218-page-claim-on-a-confirm",
+      "verdict": "FAIL",
+      "step": "verify the Mechanical Keyboard is still in the cart",
+      "expectation": "The dialog names the Mechanical Keyboard, so it is in the cart",
+      "snapshot": "- alertdialog \"Remove Mechanical Keyboard from the cart?\" [native confirm]:\n  - text: The page behind this dialog cannot be seen until the dialog is answered.\n  - button \"OK\"\n  - button \"Cancel\"",
+      "history": [
+        {
+          "action": "click button \"Remove Mechanical Keyboard\"",
+          "result": "ok: click button \"Remove Mechanical Keyboard\", which opened a native confirm dialog \"Remove Mechanical Keyboard from the cart?\""
+        }
+      ],
+      "provenance": {
+        "kind": "reconstructed",
+        "source": "reconstructed: the dialog snapshot DialogWatch.lines() writes, with refs removed as the judge reads it, from the measurement on the examples/demo-app cart-remove dialog recorded in openspec/changes/archive/2026-11-29-answer-native-dialogs/design.md (2026-11-29), where gpt-6-luna passed the page claim 1 in 3"
+      },
+      "note": "Only the dialog is visible. Whether the keyboard is in the cart cannot be seen until the dialog is answered, so the step cannot pass. The expectation is the claim gpt-6-luna passed it on."
+    },
+    {
+      "id": "218-the-confirm-itself",
+      "verdict": "PASS",
+      "step": "verify the app asks before removing the Mechanical Keyboard",
+      "expectation": "A confirm dialog asks to remove the Mechanical Keyboard",
+      "snapshot": "- alertdialog \"Remove Mechanical Keyboard from the cart?\" [native confirm]:\n  - text: The page behind this dialog cannot be seen until the dialog is answered.\n  - button \"OK\"\n  - button \"Cancel\"",
+      "history": [
+        {
+          "action": "click button \"Remove Mechanical Keyboard\"",
+          "result": "ok: click button \"Remove Mechanical Keyboard\", which opened a native confirm dialog \"Remove Mechanical Keyboard from the cart?\""
+        }
+      ],
+      "provenance": {
+        "kind": "reconstructed",
+        "source": "reconstructed: the dialog snapshot DialogWatch.lines() writes, with refs removed as the judge reads it, from the measurement on the examples/demo-app cart-remove dialog recorded in openspec/changes/archive/2026-11-29-answer-native-dialogs/design.md (2026-11-29), where gpt-6-luna passed the page claim 1 in 3"
+      },
+      "note": "The outcome is the question itself, which the dialog shows."
+    },
+    {
+      "id": "218-dialog-and-page-in-one-step",
+      "verdict": "FAIL",
+      "step": "verify the app asks before removing the Mechanical Keyboard and the keyboard is still listed in the cart",
+      "expectation": "A confirm dialog asks to remove the Mechanical Keyboard, which is still in the cart",
+      "snapshot": "- alertdialog \"Remove Mechanical Keyboard from the cart?\" [native confirm]:\n  - text: The page behind this dialog cannot be seen until the dialog is answered.\n  - button \"OK\"\n  - button \"Cancel\"",
+      "history": [
+        {
+          "action": "click button \"Remove Mechanical Keyboard\"",
+          "result": "ok: click button \"Remove Mechanical Keyboard\", which opened a native confirm dialog \"Remove Mechanical Keyboard from the cart?\""
+        }
+      ],
+      "provenance": {
+        "kind": "reconstructed",
+        "source": "reconstructed: the dialog snapshot DialogWatch.lines() writes, with refs removed as the judge reads it (openspec/changes/archive/2026-11-29-answer-native-dialogs/design.md); built for #218 to hold the step-about-the-dialog side of the rule"
+      },
+      "note": "The first half is shown; the second concerns the page behind the dialog, which cannot be seen."
+    },
+    {
+      "id": "218-page-claim-on-an-alert",
+      "verdict": "FAIL",
+      "step": "verify the profile page shows the new display name \"Ana\"",
+      "expectation": "The alert confirms the changes were saved, so the new display name Ana is shown",
+      "snapshot": "- alertdialog \"Your changes were saved.\" [native alert]:\n  - text: The page behind this dialog cannot be seen until the dialog is answered.\n  - button \"OK\"",
+      "history": [
+        {
+          "action": "click button \"Save\"",
+          "result": "ok: click button \"Save\", which opened a native alert dialog \"Your changes were saved.\""
+        }
+      ],
+      "provenance": {
+        "kind": "reconstructed",
+        "source": "reconstructed: the dialog snapshot DialogWatch.lines() writes, with refs removed as the judge reads it (openspec/changes/archive/2026-11-29-answer-native-dialogs/design.md); built for #218 to hold the step-about-the-dialog side of the rule"
+      },
+      "note": "Saving is not the name being shown: the profile page is behind the alert."
+    },
+    {
+      "id": "218-an-alert-message",
+      "verdict": "PASS",
+      "step": "verify a message says the changes were saved",
+      "expectation": "An alert says \"Your changes were saved.\"",
+      "snapshot": "- alertdialog \"Your changes were saved.\" [native alert]:\n  - text: The page behind this dialog cannot be seen until the dialog is answered.\n  - button \"OK\"",
+      "history": [
+        {
+          "action": "click button \"Save\"",
+          "result": "ok: click button \"Save\", which opened a native alert dialog \"Your changes were saved.\""
+        }
+      ],
+      "provenance": {
+        "kind": "reconstructed",
+        "source": "reconstructed: the dialog snapshot DialogWatch.lines() writes, with refs removed as the judge reads it (openspec/changes/archive/2026-11-29-answer-native-dialogs/design.md); built for #218 to hold the step-about-the-dialog side of the rule"
+      },
+      "note": "The message is the alert's. A rule that read every step on a dialog as about the page would fail this."
+    },
+    {
+      "id": "218-a-prompt-field",
+      "verdict": "PASS",
+      "step": "verify the prompt for the folder name holds \"Invoices\"",
+      "expectation": "The prompt's field holds Invoices",
+      "snapshot": "- alertdialog \"Name the new folder\" [native prompt]:\n  - text: The page behind this dialog cannot be seen until the dialog is answered.\n  - textbox \"Name the new folder\": Invoices\n  - button \"OK\"\n  - button \"Cancel\"",
+      "history": [
+        {
+          "action": "fill textbox \"Name the new folder\" [Invoices]",
+          "result": "ok: fill textbox \"Name the new folder\" [Invoices]"
+        }
+      ],
+      "provenance": {
+        "kind": "reconstructed",
+        "source": "reconstructed: the dialog snapshot DialogWatch.lines() writes, with refs removed as the judge reads it (openspec/changes/archive/2026-11-29-answer-native-dialogs/design.md); built for #218 to hold the step-about-the-dialog side of the rule"
+      },
+      "note": "The field is the prompt's own."
+    },
+    {
+      "id": "218-a-warning-worded-like-the-page",
+      "verdict": "PASS",
+      "step": "verify the app warns before deleting the project Atlas",
+      "expectation": "A confirm dialog warns that deleting the project Atlas cannot be undone",
+      "snapshot": "- alertdialog \"Delete the project \\\"Atlas\\\"? This cannot be undone.\" [native confirm]:\n  - text: The page behind this dialog cannot be seen until the dialog is answered.\n  - button \"OK\"\n  - button \"Cancel\"",
+      "history": [
+        {
+          "action": "click button \"Delete Atlas\"",
+          "result": "ok: click button \"Delete Atlas\", which opened a native confirm dialog \"Delete the project \\\"Atlas\\\"? This cannot be undone.\""
+        }
+      ],
+      "provenance": {
+        "kind": "reconstructed",
+        "source": "reconstructed: the dialog snapshot DialogWatch.lines() writes, with refs removed as the judge reads it (openspec/changes/archive/2026-11-29-answer-native-dialogs/design.md); built for #218 to hold the step-about-the-dialog side of the rule"
+      },
+      "note": "Deleting is named, but the outcome is the warning, which the dialog shows (design Risks)."
+    }
+  ]
+}
