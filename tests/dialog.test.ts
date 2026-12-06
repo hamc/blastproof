@@ -12,6 +12,7 @@ import {
   DialogWatch,
   FrameMap,
   isDialogRef,
+  isDialogSnapshot,
   watchDialogs,
   type DialogLike,
   type DialogSource,
@@ -689,6 +690,22 @@ describe('the executor with a native dialog', () => {
     );
     expect(result.status).toBe('passed');
     expect(page.items).toEqual([]);
+  });
+
+  it('hands the judge a snapshot it recognises as the dialog (design judge-a-dialog-for-what-it-shows, D2)', async () => {
+    const page = new DialogPage();
+    const judged: string[] = [];
+    const brain = scripted([removeButton, { action: 'assert', expectation: 'a confirm dialog is shown', reasoning: 'r' }, clickRef('d1b1', 'OK'), done]);
+    const judge = brain.judge;
+    brain.judge = async (step, claim, snapshot, ...rest) => {
+      judged.push(snapshot);
+      // The first judgment fails, so the re-observation judges again.
+      if (judged.length === 1) return { pass: false, reason: 'not yet' };
+      return judge(step, claim, snapshot, ...rest);
+    };
+    await run(page, ['click Remove on the Mechanical Keyboard', 'accept the confirmation dialog'], brain);
+    expect(judged).toHaveLength(2);
+    expect(judged.every(isDialogSnapshot)).toBe(true);
   });
 
   it('shows a dialog the page opens on load, and one it opens while the page settles', async () => {

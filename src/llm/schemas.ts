@@ -159,12 +159,38 @@ export const assertJudgmentSchema = z.object({
 });
 
 /**
+ * The judgment asked on a native dialog's snapshot (design
+ * judge-a-dialog-for-what-it-shows, D1): the same fields, with `seen` between
+ * `outcome` and `reason`. While a dialog is open the page behind it cannot be
+ * read, and a claim about the page passed on the dialog alone (#218). `judge()`
+ * fails a judgment whose `seen` is `page`; the model's verdict stands only for
+ * an outcome the dialog itself shows. Used on a dialog only, so a judgment of
+ * an ordinary page is asked exactly what it was before.
+ */
+export const assertDialogJudgmentSchema = z.object({
+  outcome: assertJudgmentSchema.shape.outcome,
+  seen: z
+    .enum(['dialog', 'page'])
+    .describe(
+      'Where that outcome would be seen. "dialog" if every part of it is shown by the native dialog itself: its ' +
+        'message, its buttons, its field, that it is open. "page" if any part of it concerns the page behind the ' +
+        'dialog, which cannot be seen while the dialog is open.',
+    ),
+  reason: assertJudgmentSchema.shape.reason,
+  pass: assertJudgmentSchema.shape.pass,
+});
+
+/**
  * `outcome` is required of the model and optional here: it exists so the model
  * states the step's outcome before deciding it (design
  * judge-the-outcome-not-the-means, D1), and nothing downstream reads it, so a
  * judgment made without one is still a judgment.
  */
-export type AssertJudgment = Omit<z.infer<typeof assertJudgmentSchema>, 'outcome'> & { outcome?: string };
+export type AssertJudgment = Omit<z.infer<typeof assertJudgmentSchema>, 'outcome'> & {
+  outcome?: string;
+  /** Only on a native dialog's snapshot (design judge-a-dialog-for-what-it-shows, D1). */
+  seen?: 'dialog' | 'page';
+};
 
 /**
  * A test draft returned by the planner (design D5). `routes` is deliberately absent:

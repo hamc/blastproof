@@ -108,7 +108,7 @@ Not supported yet:
 - **scroll-to, drag and drop, file upload**
 - **multiple tabs**
 
-Native `alert`, `confirm` and `prompt` dialogs are supported: the agent reads the dialog and clicks the button the step calls for, so a step names the answer ("click Remove and accept the confirmation"), or the step after it does. Two limits. A step that starts with "confirm" only checks, like one that starts with "verify", so it cannot accept a dialog: write "accept the confirmation", not "confirm the removal". And a check answers only an `alert`, never a `confirm`, since that would change the application on a step that only looks.
+Native `alert`, `confirm` and `prompt` dialogs are supported: the agent reads the dialog and clicks the button the step calls for, so a step names the answer ("click Remove and accept the confirmation"), or the step after it does. Two limits. A step that starts with "confirm" only checks, like one that starts with "verify", so it cannot accept a dialog: write "accept the confirmation", not "confirm the removal". And a check answers only an `alert`, never a `confirm`, since that would change the application on a step that only looks. While a dialog is open the page behind it cannot be seen, so a check made then can only be about the dialog itself ("verify the app asks before removing the keyboard"); a check about the page fails until the dialog is answered.
 
 **Windows is untested.** Development and CI run on Linux and macOS. Nothing is known to be broken and reports are welcome ([#8](https://github.com/hamc/blastproof/issues/8)).
 
