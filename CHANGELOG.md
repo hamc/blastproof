@@ -5,6 +5,14 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.37.0] — 2026-12-05
+
+Minor. One change reaches a run that changes nothing: with `--fail-on-unmapped`, an uncommitted
+file that no `routes:` or `ignore:` glob classifies now blocks, where it used to be only named. A
+clean checkout is unaffected, but a CI step before blastproof that writes a file git does not
+ignore now counts. The judge also no longer passes a check about the page while only a native
+dialog is visible.
+
 ### Changed
 
 - **`--fail-on-unmapped` counts an unclassified file that is not committed yet**
