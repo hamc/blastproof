@@ -1,7 +1,7 @@
 const ENV_PLACEHOLDER = /\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 
 export class MissingEnvError extends Error {
-  constructor(variable: string) {
+  constructor(readonly variable: string) {
     super(
       `Environment variable ${variable} is referenced via {{env.${variable}}} but is not set. ` +
         `Export it before running, e.g. \`export ${variable}=...\`.`,
