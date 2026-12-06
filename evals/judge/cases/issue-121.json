@@ -50,7 +50,8 @@
         "kind": "captured",
         "source": "captured: judge input recorded during 5 runs of two QA tests against OWASP Juice Shop (main, built 2026-09-27), blastproof 0.21.0, anthropic/claude-haiku-4.5 via OpenRouter, 2026-10-01, run1"
       },
-      "note": "The cookie consent dialog is not on the page; the step's outcome holds."
+      "note": "The cookie consent dialog is not on the page; the step's outcome holds. Marked knownFailing again on 2026-12-05: #149 had made it right on both models, but on claude-haiku-4.5 it was right 3/10 on main and 5/10 with #219 in a 10-sample replay, so it fails the corpus by chance.",
+      "knownFailing": "#129"
     },
     {
       "id": "121-already-dismissed-run2-4",
