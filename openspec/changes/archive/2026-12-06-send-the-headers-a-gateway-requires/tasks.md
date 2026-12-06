@@ -17,4 +17,4 @@
 - [x] 3.2 `docs/configuration.md` beside `extra_body`; the skill's references if they list `llm.*`; `CHANGELOG.md`  (the skill lists no `llm.*` field)
 - [x] 3.3 `npm run build`, `npm run typecheck`, `npm test` pass
 - [x] 3.4 Review: a value with a line break or NUL refused before the browser (the client's error quoted it); an empty variable is missing; two spellings of a name refused; the credential remedy per provider; `plan` tested on a missing variable
-- [ ] 3.5 Archive in the same pull request, as its own commit
+- [x] 3.5 Archive in the same pull request, as its own commit
