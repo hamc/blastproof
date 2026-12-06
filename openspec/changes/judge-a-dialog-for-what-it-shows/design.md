@@ -9,7 +9,7 @@
   - button "Cancel" [ref=d1b2]
 ```
 
-The judge reads it with refs removed. `judge()` (`src/llm/brain.ts`) is the single place every judgment passes through: the executor's `assert` and judged `done` (with the re-observation), the check after a step about to fail, and the login check in `auth.ts`. When `first_judge:` is set it is asked first, and a probability at or above the threshold passes the step with no reason.
+The judge reads it with refs removed. `judge()` (`src/llm/brain.ts`) is the single place every judgment passes through: the executor's `assert` and judged `done` (with the re-observation), the check after a step about to fail, and the login check in `auth.ts`, which reads the page directly and so never reads a dialog. When `first_judge:` is set it is asked first, and a probability at or above the threshold passes the step with no reason.
 
 The text line was added in #213 for exactly this case, and it does not stop the wrong PASS (#218).
 
@@ -41,7 +41,6 @@ The rule can only turn a PASS into a FAIL, never the reverse.
 The alternative was a flag passed from the executor to `judge()`. It was rejected for three reasons:
 
 - It changes `AgentBrain.judge`, which tests stub in many places.
-- The login check would need its own way to know.
 - The corpus would need a field that a captured input does not carry.
 
 The snapshot is what the judge reads, so it is also what decides.

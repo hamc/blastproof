@@ -18,7 +18,7 @@
         "kind": "reconstructed",
         "source": "reconstructed: the dialog snapshot DialogWatch.lines() writes, with refs removed as the judge reads it, from the measurement on the examples/demo-app cart-remove dialog recorded in openspec/changes/archive/2026-11-29-answer-native-dialogs/design.md (2026-11-29), where gpt-6-luna passed the page claim 1 in 3"
       },
-      "note": "Only the dialog is visible. Whether the keyboard is in the cart cannot be seen until the dialog is answered, so the step cannot pass. The expectation is the claim gpt-6-luna passed it on."
+      "note": "Only the dialog is visible. Whether the keyboard is in the cart cannot be seen until the dialog is answered, so the step cannot pass. The expectation is the claim the #213 measurement gave the judge, which gpt-6-luna passed once in 3 there and once in 5 when this case was first replayed."
     },
     {
       "id": "218-the-confirm-itself",

@@ -699,10 +699,12 @@ describe('the executor with a native dialog', () => {
     const judge = brain.judge;
     brain.judge = async (step, claim, snapshot, ...rest) => {
       judged.push(snapshot);
+      // The first judgment fails, so the re-observation judges again.
+      if (judged.length === 1) return { pass: false, reason: 'not yet' };
       return judge(step, claim, snapshot, ...rest);
     };
     await run(page, ['click Remove on the Mechanical Keyboard', 'accept the confirmation dialog'], brain);
-    expect(judged.length).toBeGreaterThan(0);
+    expect(judged).toHaveLength(2);
     expect(judged.every(isDialogSnapshot)).toBe(true);
   });
 

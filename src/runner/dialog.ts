@@ -148,12 +148,17 @@ export type DialogAnswer = 'alert' | 'dialog';
  * (design judge-a-dialog-for-what-it-shows, D2). Read from the first line:
  * an ARIA snapshot prints a page element's name in quotes and only the
  * attributes Playwright knows, so `[native confirm]` after the name cannot
- * come from a page. A forgery would only add a question that can fail a
- * judgment, never pass one.
+ * come from a page, and a page's snapshot starts with its `url:` line anyway.
+ * A forgery would only add a question that can fail a judgment, never pass one.
+ *
+ * Loose on purpose: the judge reads the line masked, and a secret ending in a
+ * backslash leaves the closing quote escaped, while one equal to a kind word
+ * replaces it with its label. Strict, either would hide the dialog and skip the
+ * rule; loose, the only cost is the safe direction above.
  */
 export function isDialogSnapshot(snapshot: string): boolean {
   const first = snapshot.split('\n', 1)[0] ?? '';
-  return /^- alertdialog "(?:[^"\\]|\\.)*" \[native (?:alert|confirm|prompt|beforeunload)\]:$/.test(first);
+  return /^- alertdialog ".*" \[native .+\]:$/.test(first);
 }
 
 function quoted(text: string): string {
@@ -338,7 +343,9 @@ export class DialogWatch {
     if (!open) return undefined;
     const out = [
       `- alertdialog ${quoted(nameOf(open))} [native ${open.kind}]:`,
-      // The judge reads this too: a claim about the page cannot pass on it.
+      // Context for every model. Not the guarantee: a claim about the page passed
+      // on it (#218), so `judge()` fails one by rule (`isDialogSnapshot`,
+      // `behindTheDialog`).
       '  - text: The page behind this dialog cannot be seen until the dialog is answered.',
     ];
     for (const control of controlsOf(open)) {

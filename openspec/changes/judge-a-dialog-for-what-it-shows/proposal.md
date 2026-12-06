@@ -50,7 +50,7 @@ The #218 cases are corpus data under the existing `judge-corpus` requirements an
 
 - `src/runner/dialog.ts`: `isDialogSnapshot`, which recognises the line `lines()` writes.
 - `src/llm/schemas.ts`: a second judgment schema for a dialog, with the question before `pass`.
-- `src/llm/brain.ts`: `judge()` uses that schema on a dialog, applies the rule after the model's answer, and skips the first judge. Every caller gets it: the executor's three judgment sites and the login check.
+- `src/llm/brain.ts`: `judge()` uses that schema on a dialog, applies the rule after the model's answer, and skips the first judge. Every caller that can read a dialog gets it: the executor's three judgment sites. The login check reads the page directly and never sees one.
 - `src/llm/prompts.ts`: one paragraph for the dialog case, sent only then.
 - `evals/judge/cases/issue-218.json`; `tests/` for the rule, the schema choice and the first-judge skip.
 - No new dependency, and one model call per judgment as before.

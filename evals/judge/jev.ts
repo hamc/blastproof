@@ -22,6 +22,7 @@
  */
 import { assertUserPrompt, firstJudgeQuestion } from '../../src/llm/prompts.js';
 import { secretMismatch } from '../../src/llm/brain.js';
+import { isDialogSnapshot } from '../../src/runner/dialog.js';
 import { placeholdersAsLabels } from '../../src/runner/env.js';
 import { loadCorpus } from './corpus.js';
 
@@ -55,7 +56,9 @@ async function ask(state: string): Promise<DecisionResponse> {
   return JSON.parse(text) as DecisionResponse;
 }
 
-const cases = loadCorpus();
+// `judge()` never asks the first judge about a native dialog (design
+// judge-a-dialog-for-what-it-shows, D3), so neither does this replay.
+const cases = loadCorpus().filter((c) => !isDialogSnapshot(c.snapshot));
 let cost = 0;
 let snapshot = '';
 let right = 0;

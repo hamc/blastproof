@@ -41,6 +41,20 @@ describe('isDialogSnapshot (design D2)', () => {
     }
   });
 
+  it('still recognises a dialog whose message the mask rewrote', async () => {
+    // A secret ending in a backslash leaves the closing quote escaped; one equal
+    // to a kind word replaces the kind with its label (second review).
+    const { SecretsMask } = await import('../src/runner/env.js');
+    const lines = await linesOf('confirm', 'Send token abc\\?');
+    for (const secret of ['abc\\', 'confirm']) {
+      const mask = new SecretsMask();
+      mask.add(secret, 'S');
+      const masked = mask.mask(lines);
+      expect(masked).toContain('[redacted S]');
+      expect(isDialogSnapshot(masked), secret).toBe(true);
+    }
+  });
+
   it('does not take a page for a dialog, even one whose element is named like the line', () => {
     expect(isDialogSnapshot(PAGE)).toBe(false);
     expect(isDialogSnapshot('- alertdialog "Remove it?":\n  - button "OK"')).toBe(false);
