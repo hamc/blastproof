@@ -18,4 +18,4 @@
 - [x] 3.2 Live: `cart-remove.yaml` 5 runs per model; the dogfood suite once
 - [x] 3.3 AGENTS.md: the judge-corpus bullet lists #218; the native-dialog bullet says a page claim on a dialog fails
 - [x] 3.4 `CHANGELOG.md`; `npm run build`, `npm run typecheck`, `npm test` pass
-- [ ] 3.5 Archive in the same pull request, as its own commit
+- [x] 3.5 Archive in the same pull request, as its own commit
