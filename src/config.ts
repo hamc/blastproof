@@ -6,6 +6,23 @@ import { isDevice, unknownDeviceMessage } from './runner/device.js';
 
 export const CONFIG_RELATIVE_PATH = path.join('.blastproof', 'config.yaml');
 
+/**
+ * Header names `llm.headers` may not set, compared in lower case (design
+ * send-the-headers-a-gateway-requires, D2): the key's header, the Anthropic API
+ * version the SDK's request format depends on, the request's own framing, and
+ * the User-Agent the SDK replaces on every call.
+ */
+export const RESERVED_LLM_HEADERS: readonly string[] = [
+  'authorization',
+  'x-api-key',
+  'anthropic-version',
+  'content-type',
+  'content-length',
+  'host',
+  // The SDK's calls send their own and it wins, so a value here would never be sent.
+  'user-agent',
+];
+
 const llmSchema = z.object({
   provider: z.enum(['anthropic', 'openai', 'ollama']).default('anthropic'),
   model: z.string().min(1).optional(),
@@ -26,7 +43,46 @@ const llmSchema = z.object({
    * gateway's API, not ours.
    */
   extra_body: z.record(z.unknown()).optional(),
+  /**
+   * Headers sent with every model request, for a gateway that requires its own
+   * (design send-the-headers-a-gateway-requires, D1). A value may hold
+   * `{{env.VAR}}`, substituted in `createModel` (D3). Opaque like `extra_body`,
+   * except for the names in `RESERVED_LLM_HEADERS` (D2).
+   */
+  headers: z.record(z.string().min(1), z.string()).optional(),
 }).superRefine((llm, ctx) => {
+  // design send-the-headers-a-gateway-requires, D2: the SDK spreads these after
+  // its own, so a reserved name would replace the key or the request's framing.
+  const seen = new Map<string, string>();
+  for (const name of Object.keys(llm.headers ?? {})) {
+    // The SDK lowercases names, so the last of two spellings would win unseen.
+    const earlier = seen.get(name.toLowerCase());
+    if (earlier !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['headers', name],
+        message: `the header "${name}" is also set as "${earlier}"; header names ignore letter case. Keep one.`,
+      });
+    }
+    seen.set(name.toLowerCase(), name);
+    if (RESERVED_LLM_HEADERS.includes(name.toLowerCase())) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['headers', name],
+        message:
+          `the header "${name}" cannot be set here: blastproof sets it. ` +
+          (/^(authorization|x-api-key)$/i.test(name)
+            ? llm.provider === 'ollama'
+              ? 'provider: ollama sends no key; for a gateway that needs one, use provider: openai with llm.base_url ' +
+                'and point llm.api_key_env at its token.'
+              : 'The credential is the variable llm.api_key_env names; point it at the token the gateway expects' +
+                (llm.provider === 'anthropic' ? ' (sent as x-api-key), or use provider: openai to send it as a bearer token.' : '.')
+            : name.toLowerCase() === 'user-agent'
+              ? 'The AI SDK sets its own on every request, so a value here would never be sent. Remove it from llm.headers.'
+              : 'Remove it from llm.headers.'),
+      });
+    }
+  }
   // design route-a-gateway-from-the-config, D3: the Anthropic API rejects unknown
   // fields, so this would fail on the first call; say so when the file loads.
   if (llm.extra_body !== undefined && llm.provider === 'anthropic') {
@@ -317,7 +373,43 @@ export function applyEnvOverrides(
     applied.push(variable);
   }
 
+  // design send-the-headers-a-gateway-requires, D4: a JSON object, replacing
+  // the map rather than merging into it, as every other override replaces.
+  const headers = env[LLM_HEADERS_VARIABLE];
+  if (headers !== undefined && headers !== '') {
+    const llm = merged.llm;
+    merged.llm = {
+      ...(llm && typeof llm === 'object' ? (llm as Record<string, unknown>) : {}),
+      headers: parseHeadersOverride(headers),
+    };
+    applied.push(LLM_HEADERS_VARIABLE);
+  }
+
   return { data: merged, applied };
+}
+
+/** The override for `llm.headers`, set apart from `ENV_OVERRIDES` because its value is JSON, not text. */
+export const LLM_HEADERS_VARIABLE = 'BLASTPROOF_LLM_HEADERS';
+
+function parseHeadersOverride(raw: string): Record<string, string> {
+  const invalid = (why: string) =>
+    new ConfigError(
+      `Invalid ${LLM_HEADERS_VARIABLE}: ${why}. Set it to a JSON object of header names to text values, ` +
+        `e.g. ${LLM_HEADERS_VARIABLE}='{"x-gateway-session":"ci"}'.`,
+    );
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    // The text may hold a credential, so the parser's message, which can quote it, is not repeated.
+    throw invalid('it is not valid JSON');
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    throw invalid('it is not a JSON object');
+  }
+  const names = Object.entries(value).filter(([, v]) => typeof v !== 'string').map(([k]) => k);
+  if (names.length > 0) throw invalid(`the value of ${names.map((n) => `"${n}"`).join(', ')} is not text`);
+  return value as Record<string, string>;
 }
 
 export class ConfigError extends Error {

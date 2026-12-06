@@ -5,6 +5,17 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **`llm.headers`: headers sent with every model request**
+  ([#222](https://github.com/hamc/blastproof/issues/222)), for a gateway that refuses a request
+  without one of its own: a session or tenant id, or a second credential. It works for all three
+  providers. A value may hold `{{env.VAR}}`, and a variable that is not set, or set to nothing, stops the run
+  before the browser launches, as does a value with a line break. Values are never printed or written into a report. `BLASTPROOF_LLM_HEADERS`, a
+  JSON object, replaces the map for one run. `Authorization`, `x-api-key`, `anthropic-version`,
+  `Content-Type`, `Content-Length`, `Host` and `User-Agent` are refused, because blastproof or the AI
+  SDK sets them, and a custom `Authorization` would otherwise replace the API key.
+
 ## [0.37.0] — 2026-12-05
 
 Minor. One change reaches a run that changes nothing: with `--fail-on-unmapped`, an uncommitted

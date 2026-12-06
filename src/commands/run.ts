@@ -4,7 +4,7 @@ import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
 import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../diff.js';
 import { mapImpact, type ImpactResult } from '../impact.js';
 import { createBrain } from '../llm/brain.js';
-import { createModel, MissingApiKeyError, timeoutSeconds } from '../llm/provider.js';
+import { createModel, LlmHeaderError, MissingApiKeyError, timeoutSeconds } from '../llm/provider.js';
 import {
   createFirstJudgeClient,
   FirstJudgeLog,
@@ -903,7 +903,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
     createModel(config.llm);
     if (config.first_judge) decide = createFirstJudgeClient(config.first_judge);
   } catch (error) {
-    if (error instanceof MissingApiKeyError) {
+    if (error instanceof MissingApiKeyError || error instanceof LlmHeaderError) {
       console.error(`error: ${error.message}`);
       return EXIT_USAGE;
     }

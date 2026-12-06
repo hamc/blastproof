@@ -33,6 +33,7 @@ file edit, and a single invocation can override the CI job.
 | `BLASTPROOF_LLM_BASE_URL` | the provider endpoint — *not* the app |
 | `BLASTPROOF_LLM_API_KEY_ENV` | the **name** of the variable holding your key |
 | `BLASTPROOF_LLM_TIMEOUT_S` | `llm.timeout_s` — seconds one model call may take |
+| `BLASTPROOF_LLM_HEADERS` | `llm.headers`, as a JSON object; replaces the file's map, never merges into it |
 | `BLASTPROOF_MAX_LLM_CALLS` | `budget.max_llm_calls` |
 | `BLASTPROOF_MAX_TOKENS` | `budget.max_tokens` |
 | `BLASTPROOF_MAX_DURATION_S` | `budget.max_duration_s` |
@@ -141,6 +142,30 @@ llm:
 `require_parameters` alone was not enough. The two providers that failed declare support for the schema, so only `ignore` kept them out. Which providers misbehave changes over time, so this page does not list them. When answers fail to parse, the provider is named in OpenRouter's activity log.
 
 `extra_body` cannot override what blastproof sets: the model, the messages, the JSON schema, the output limit and the temperature always win. It applies only to `provider: openai` and `ollama`. The Anthropic API rejects unknown fields, so `extra_body` with `provider: anthropic` is a configuration error.
+
+#### A gateway that requires its own headers
+
+Some gateways refuse a request without a header of their own: a session or tenant id, or a second credential (`Helicone-Auth`, `cf-aig-authorization`, `x-portkey-api-key`). `llm.headers` sends them with every model request, for all three providers:
+
+```yaml
+llm:
+  provider: openai
+  base_url: https://gateway.example.com/v1
+  api_key_env: GATEWAY_API_KEY
+  headers:
+    x-gateway-session: blastproof
+    Helicone-Auth: "Bearer {{env.HELICONE_API_KEY}}"
+```
+
+A value may hold `{{env.VAR}}`, so the file can be committed and the secret set in CI. Use it for anything secret rather than writing the value in the file. A variable that is not set, or set to nothing, stops the run before the browser launches, naming the header and the variable, and so does a value with a line break or a character outside Latin-1 (a trailing newline from a secrets file is the usual cause). A header value is never printed or written into a report. The headers go to the `llm:` model only; `first_judge:` has its own endpoint and does not send them.
+
+For one run, or from a pipeline, `BLASTPROOF_LLM_HEADERS` replaces the whole map with a JSON object:
+
+```bash
+BLASTPROOF_LLM_HEADERS='{"x-gateway-session":"ci"}' blastproof run
+```
+
+Some names are refused, in any letter case, because blastproof or the AI SDK sets them: `Authorization` and `x-api-key` (the key is the variable `api_key_env` names; for a gateway that takes its own token as a bearer token, use `provider: openai` with `base_url` and point `api_key_env` at that token, since `ollama` sends no key and `anthropic` sends it as `x-api-key`), `anthropic-version`, `Content-Type`, `Content-Length`, `Host` and `User-Agent` (the SDK replaces it on every call). One name set in two letter cases (`X-A` and `x-a`) is refused too. Headers for the application under test are `auth.headers`, not these.
 
 ### Ollama, for a run that never leaves the machine
 

@@ -5,7 +5,7 @@ import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } fro
 import { mapImpact } from '../impact.js';
 import { printUncommitted } from '../report/uncommitted.js';
 import { createBrain, createPlanner } from '../llm/brain.js';
-import { createModel, MissingApiKeyError } from '../llm/provider.js';
+import { createModel, LlmHeaderError, MissingApiKeyError } from '../llm/provider.js';
 import {
   coveredRoutes,
   generateForRoute,
@@ -201,7 +201,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
   try {
     createModel(config.llm);
   } catch (error) {
-    if (error instanceof MissingApiKeyError) {
+    if (error instanceof MissingApiKeyError || error instanceof LlmHeaderError) {
       console.error(`error: ${error.message}`);
       return EXIT_USAGE;
     }
