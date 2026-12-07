@@ -2,7 +2,9 @@
 
 ## Purpose
 TBD - created by archiving change onboarding-preflight. Update Purpose after archive.
+
 ## Requirements
+
 ### Requirement: Unmet prerequisites are reported together, before anything is spent
 Before executing tests or generating drafts, the tool SHALL verify that the browser can launch, that the configured model provider is reachable, and that `base_url` responds. Every failing check SHALL be reported in one message; the run SHALL NOT stop at the first failure and discover the rest one execution at a time. When every check passes, preflight SHALL produce no output.
 
@@ -48,3 +50,13 @@ Loading configuration SHALL report any key it does not recognise, naming the key
 - **WHEN** a user configures a section this version does not support
 - **THEN** the warning makes clear the setting is having no effect, rather than leaving them to assume it applies
 
+### Requirement: An invalid configuration file is located without being quoted
+When `.blastproof/config.yaml` is not valid YAML, loading it SHALL fail with a message naming the file, the line, the column and a reason. The message SHALL NOT contain text from the file. A YAML warning about the file SHALL be printed the same way, located and without text from the file.
+
+#### Scenario: A syntax error on a line holding a value
+- **WHEN** the configuration has a syntax error on a line holding a header value
+- **THEN** loading fails with a message that names the file, that line and its column, and the value appears nowhere in it
+
+#### Scenario: A value read as a tag
+- **WHEN** a value in the configuration starts with `!`, so the parser reads it as an unknown tag
+- **THEN** a warning names the file, the line and the column, and the value appears in no console output
