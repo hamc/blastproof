@@ -5,6 +5,18 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Fixed
+
+- **An invalid YAML error no longer quotes the line it failed on**
+  ([#224](https://github.com/hamc/blastproof/issues/224)). The message for a configuration or test
+  file that is not valid YAML ended with the failing line, which can hold a value written into the
+  file, such as a header or a password, and a broken test file's message is also written into the
+  JUnit and HTML reports. Some of the parser's own reasons quoted part of a value too (a tag, an
+  alias, an escape), and so did its warnings. Errors and warnings now name the file, the line, the
+  column and a reason of their own only:
+  `Invalid YAML in .blastproof/config.yaml at line 5, column 20: a value holds a ": " that starts a
+  nested mapping; quote the value`.
+
 ### Added
 
 - **`llm.headers`: headers sent with every model request**

@@ -1,8 +1,8 @@
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { deviceSchema } from '../config.js';
+import { parseYamlOrExplain } from '../yaml.js';
 
 export const TESTS_RELATIVE_DIR = path.join('.blastproof', 'tests');
 
@@ -63,11 +63,11 @@ export async function parseTestFile(filePath: string): Promise<TestFile> {
 
   let data: unknown;
   try {
-    data = parseYaml(raw);
+    const parsed = parseYamlOrExplain(raw, filePath);
+    data = parsed.data;
+    for (const warning of parsed.warnings) console.warn(`warning: ${warning}`);
   } catch (error) {
-    throw new TestFileError(
-      `Invalid YAML in ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    throw new TestFileError((error as Error).message);
   }
 
   const result = testFileSchema.safeParse(data ?? {});

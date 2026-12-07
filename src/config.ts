@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { parse as parseYaml } from 'yaml';
 import { z } from 'zod';
 import { isDevice, unknownDeviceMessage } from './runner/device.js';
+import { parseYamlOrExplain } from './yaml.js';
 
 export const CONFIG_RELATIVE_PATH = path.join('.blastproof', 'config.yaml');
 
@@ -496,11 +496,11 @@ export async function loadConfig(
 
   let data: unknown;
   try {
-    data = parseYaml(raw);
+    const parsed = parseYamlOrExplain(raw, CONFIG_RELATIVE_PATH);
+    data = parsed.data;
+    for (const warning of parsed.warnings) console.warn(`warning: ${warning}`);
   } catch (error) {
-    throw new ConfigError(
-      `Invalid YAML in ${CONFIG_RELATIVE_PATH}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    throw new ConfigError((error as Error).message);
   }
 
   const { data: merged, applied } = applyEnvOverrides(data ?? {}, env);
