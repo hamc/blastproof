@@ -18,9 +18,11 @@ A plain click on the third, with no listener, returned in 39 ms and did nothing.
 
 ### D1: `upload` clicks the target and answers the chooser it opens
 
-The action takes a target and a value. The executor starts waiting for a `filechooser` event, clicks the resolved target, and gives the chooser the declared file with `setFiles`. The wait starts before the click and is bounded by `browser.timeout_ms`, which bounds resolution and navigation already. The table shows why: the chooser can open after `click()` returns.
+The action takes a target and a value. The executor starts waiting for a `filechooser` event, clicks the resolved target, and gives the chooser the declared file with `setFiles`. The wait is registered before the click, because the chooser can open after `click()` returns (the table). Its bound starts when the click returns, so the click's own wait for its element does not spend it, and is 5 s, or `browser.timeout_ms` when that is shorter. A page may open a chooser only within the user activation the click grants, which Chromium ends after 5 s, so a longer wait only delays the failure. Bounded by `browser.timeout_ms` alone, as first written, an upload Luna aimed at the text beside the picker waited the whole 30 s.
 
-If no chooser opens, the action fails: `<role> "<name>" did not open a file chooser, so nothing was uploaded`. The model can then choose another element.
+If no chooser opens, the action fails: `<role> "<name>" was clicked and opened no file chooser, so nothing was uploaded`. The click did happen, and may have done something, such as submit a form. So the executor records it as a click of that control: clicking it again in the step, on any page, is refused with a refusal that names the upload, and so is another upload to it (found in review: told that nothing happened, a model would click the submit button it had just pressed). It is not recorded as a success, since nothing was uploaded: on its own it does not let the step close on `done` (second review).
+
+An upload whose click opens a native dialog follows every action's dialog path (`answer-native-dialogs`, D4): it is recorded when the dialog opens, and the chooser bound starts only after the click returns, which is after the answer. If no chooser opens then, the failure reaches the model as the note on the answer, and the control is recorded as clicked without a chooser all the same. Whether a page can still open a chooser after a dialog the model took seconds to answer depends on the user activation the click granted, which is not measured here.
 
 **Rejected: `setInputFiles` on the target.** It works only when the ref names the input itself. A hidden input has no line in the snapshot, so it has no ref, and two of the three shapes would be out of reach. Clicking is what a user does, and it reaches all three.
 
@@ -34,13 +36,16 @@ The click goes through the same path as a `click` (`performAction`), so an obstr
 
 - not be absolute,
 - resolve inside the project root, after symlinks,
-- be an existing regular file.
+- be an existing regular file,
+- not be inside `.git`, and not be a file git ignores.
 
 If not, the test file is refused, naming the file and the entry, as any invalid field is (`TestFileError`). Duplicate entries are refused too, since they would be the same choice twice.
 
 The check is at load, not at the action, so a wrong path fails before the browser launches, and the same files are read later.
 
-The project root bound is because of what an upload does: it sends the file's content to the application, and through it to wherever the application posts. A test file can come from a pull request, or from `plan`. Bounding it to the repository means a test cannot send `~/.ssh/id_rsa` or a CI runner's credentials anywhere. A file inside the repository is one the repository already holds.
+The project root bound is because of what an upload does: it sends the file's content to the application, and through it to wherever the application posts. A test file can come from a pull request, or from `plan`. Bounding it to the project means a test cannot send `~/.ssh/id_rsa` anywhere. The project root alone is not enough, found in review: `.env`, `.blastproof/.auth-state.json` (a captured live session) and `.git/config` (where a CI checkout can keep its token) are inside it. So `.git` is refused, and so is any file git ignores, asked with `git check-ignore`, which is where a project keeps what must not be committed. A tracked file is never ignored, whatever the patterns say. Outside a repository, or without git, this last check passes, and the others still hold.
+
+**Rejected: only files git tracks.** A fixture added in the same change is not tracked until it is committed, and a local run before the commit would fail.
 
 **Rejected: paths relative to the test file.** Fixtures shared by several tests would need `../`. The project root is the one base the rest of the test file already uses.
 
@@ -58,7 +63,7 @@ The value is not under the typed-value source rule (`SOURCED_VALUE_ACTIONS`). Th
 
 Many applications upload as soon as a file is chosen. Uploading again can add a second attachment, the #205 shape. So `upload` joins `COMMIT_ACTIONS`. Its identity includes the value, as `fill`'s does, so:
 
-- the same file to the same control in the same step is refused as a repeat,
+- the same file to the same control in the same step is refused as a repeat, even when the page changed in between. A click's repeat is allowed on a page that moved (a tour's "Next"), but an upload changes the page it is on, with the chosen file's name or a thumbnail, so for it a moved page says nothing (found in review),
 - a second file to the same control is allowed, and so is the same file to another control,
 - a verification step cannot upload, since an upload could produce what the check looks for.
 
@@ -70,7 +75,7 @@ From the start of each test, the executor listens for `filechooser`. A chooser a
 
 The snapshot gives the model no sign that a button is a file control. A step saying "upload the avatar" may begin with a click, and today that click reports `ok` and changes nothing. That leads to the model clicking again, then failing.
 
-A chooser can open after `click()` returns (Context), so the note is read when the action's result is recorded. That happens after the executor's settle wait, which runs before the next snapshot. A chooser that opens later still, after that settle, is not reported. It is held and left empty all the same, so it never blocks the page.
+A chooser can open after `click()` returns (Context), so the note is read after the settle wait and the snapshot that follow the action, where the page-change note is added. A chooser that opens later still is not reported. It is held and left empty all the same, so it never blocks the page. Measured in Chromium on the three shapes: the note reached the model after a click on the first two, and not on the third, whose chooser opened after the snapshot. Waiting for a chooser after every click would catch it, at a fixed cost on every click of every run, so it is not done. A click there reads as it does today, and the system prompt's line on `upload` still names the case.
 
 The listener also changes a headed run. Without one, a headed Chromium shows the operating system's dialog, and the run stops until someone closes it. With one, Playwright intercepts it.
 

@@ -268,5 +268,19 @@
         "replace": "void removing;"
       }
     ]
+  },
+  {
+    "id": "photo-not-sent",
+    "class": "literal",
+    "test": ".blastproof/tests/returns-photo.yaml",
+    "step": "verify the page says the photo \"photo.png\" was received",
+    "bug": "the photo input has no form name, so the return request is posted without the photo",
+    "edits": [
+      {
+        "file": "returns.html",
+        "find": "name=\"photo\" type=\"file\"",
+        "replace": "type=\"file\""
+      }
+    ]
   }
 ]

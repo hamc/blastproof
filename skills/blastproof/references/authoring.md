@@ -78,6 +78,7 @@ tags: [cart, checkout]          # optional, filterable with --tag
 routes: ["/cart", "/checkout"]  # URLs this test covers; --impacted selects on these
 auth: false                     # optional; a login test needs this
 device: Pixel 7                 # optional; a Playwright device name, for a phone-only interface
+files: [".blastproof/fixtures/photo.png"]  # optional; the only files a step may upload
 setup:                          # optional; runs before steps, fails the same way
   - navigate to /cart and verify the heading "Your cart" is shown
 steps:
@@ -100,6 +101,13 @@ touch. Use it for an interface only that device shows, such as a menu button
 that replaces the desktop links, and write the steps against that interface. A
 `browser.device` in the config sets it for every test; `device: Desktop Chrome`
 brings one back to the desktop.
+
+`files:` lists the files the test may upload, relative to the project root,
+and a step names one: `upload .blastproof/fixtures/photo.png as the photo of the
+item`. A path that is absolute or leads outside the project, a symbolic link
+included, or one inside `.git` or ignored by git, fails the test file when it
+loads. Check what the application shows
+after it received the file, not the name beside the picker.
 
 `routes:` compares by exact string equality — `/cart` and `/cart/` are different routes. A test declaring a route that no `routes:` mapping in `config.yaml` declares gets a warning, because it contributes nothing to `--impacted` selection.
 

@@ -107,9 +107,9 @@ A step in which no such word is found SHALL be executed as before. The recogniti
 ### Requirement: An upload sends only a file the test declares
 An `upload`'s value SHALL equal, as written, one of the paths in its test's `files:`. Any other value SHALL be refused and not performed, and the refusal SHALL list the test's files. In a test that declares no files, every upload SHALL be refused, with a refusal saying that the test declares none. The value SHALL NOT have `{{env.*}}` placeholders substituted.
 
-The executor SHALL start waiting for a file chooser before it clicks the target, bounded by `browser.timeout_ms`. A target that opens no chooser in that time SHALL fail the action, with a result saying nothing was uploaded.
+The executor SHALL start waiting for a file chooser before it clicks the target, bounded from when the click returns by 5 seconds, or by `browser.timeout_ms` when that is shorter. A target that opens no chooser in that time SHALL fail the action, with a result saying the element was clicked and nothing was uploaded, and the click SHALL be recorded as a `click` of that element, so that clicking or uploading to it again in the step is refused, without counting as an action that succeeded.
 
-An `upload` SHALL be a commit, identified by its target and its file: the same file to the same control SHALL NOT be uploaded twice in a step, and another file, or another control, SHALL be allowed.
+An `upload` SHALL be a commit, identified by its target and its file: the same file to the same control SHALL NOT be uploaded twice in a step, whether or not the page changed in between, and another file, or another control, SHALL be allowed.
 
 When the step's test declares files, the prompt for each of its steps SHALL list them. The prompt for a test that declares none SHALL be unchanged.
 
@@ -125,14 +125,22 @@ The file's content SHALL NOT enter any prompt, log or report. Its path is the ac
 
 #### Scenario: A control that opens no chooser
 - **WHEN** the model uploads a declared file to a button that opens no file chooser
-- **THEN** the action fails, and its result says the element opened no file chooser and nothing was uploaded
+- **THEN** the action fails, and its result says the element was clicked, opened no file chooser and nothing was uploaded
+
+#### Scenario: A submit button given an upload
+- **WHEN** the model uploads a declared file to the form's submit button, which submits the form and opens no chooser, and then clicks that button
+- **THEN** the upload fails saying the button was clicked, the click is refused as a repeated commit, and so is another upload to the button
+
+#### Scenario: Done after an upload that opened no chooser
+- **WHEN** the model's only action in a step was an upload whose click opened no chooser, and it answers `done`
+- **THEN** the step is not closed
 
 #### Scenario: A chooser opened after the click returns
 - **WHEN** a button's handler opens a hidden file input in a later task, and the model uploads a declared file to the button
 - **THEN** the chooser is waited for and receives the file
 
 #### Scenario: The same upload repeated
-- **WHEN** the model uploads `fixtures/avatar.png` to "Avatar", the upload succeeds, and the model uploads it to "Avatar" again in the same step
+- **WHEN** the model uploads `fixtures/avatar.png` to "Avatar", the upload succeeds and the page shows the chosen file's name, and the model uploads it to "Avatar" again in the same step
 - **THEN** the second upload is refused as a repeated commit
 
 #### Scenario: A second file to the same control
@@ -144,7 +152,7 @@ The file's content SHALL NOT enter any prompt, log or report. Its path is the ac
 - **THEN** the replayed upload is refused, and the model decides the action
 
 ### Requirement: A file chooser the agent did not ask for is reported
-The executor SHALL hold every file chooser the page opens during a test. A chooser that no `upload` is waiting for SHALL be left with no file. When it opens during an action, or before the snapshot that follows the action, that action's result SHALL say that a file chooser opened, that nothing was chosen, and that `upload` chooses a file.
+The executor SHALL hold every file chooser the page opens during a test. A chooser that no `upload` is waiting for SHALL be left with no file. When it opens during an action, or before the snapshot that follows the action has been taken, that action's result SHALL say that a file chooser opened, that nothing was chosen, and that `upload` chooses a file.
 
 #### Scenario: A click on a file control
 - **WHEN** a step says "upload the avatar" and the model clicks `button "Avatar"`, which opens a file chooser

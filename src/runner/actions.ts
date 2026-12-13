@@ -1,5 +1,7 @@
 import type { AgentAction, AgentTarget } from '../llm/schemas.js';
 import type { DialogWatch } from './dialog.js';
+import type { FileChooserWatch } from './filechooser.js';
+import type { DeclaredFile } from './testfile.js';
 import type { SnapshotElement } from './snapshot.js';
 
 /**
@@ -54,6 +56,19 @@ export class ActionError extends Error {
   }
 }
 
+/**
+ * An upload whose click landed and opened no file chooser (design
+ * upload-a-file-the-test-declares, D1). The click may have done something,
+ * such as submit a form, so the executor records it as the click it was and
+ * the message says it was clicked (review).
+ */
+export class UploadClickedError extends ActionError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UploadClickedError';
+  }
+}
+
 export interface ActionContext {
   baseUrl: string;
   /**
@@ -76,7 +91,21 @@ export interface ActionContext {
    * `aria-ref=`.
    */
   dialogs?: Pick<DialogWatch, 'answering' | 'perform'>;
+  /**
+   * The test's declared files and the page's file choosers (design
+   * upload-a-file-the-test-declares, D1, D3). Without them an upload fails.
+   */
+  uploads?: { files: readonly DeclaredFile[]; choosers: Pick<FileChooserWatch, 'expect'> };
 }
+
+/**
+ * The longest an upload waits for the chooser its click opens (design
+ * upload-a-file-the-test-declares, D1). A page may open one only within the
+ * user activation a click grants, which Chromium ends after 5 s, so a longer
+ * wait only delays the failure. Measured: an upload to a text beside the
+ * picker waited the whole 30 s `browser.timeout_ms`.
+ */
+export const CHOOSER_WAIT_MS = 5_000;
 
 /** The URL a fresh browser context shows before anything is loaded (design contained-navigation, D2). */
 const BLANK_PAGE = 'about:blank';
@@ -393,6 +422,36 @@ async function performResolvedAction(
       const locator = await resolveTarget(page, target, ctx.resolveTimeoutMs);
       await locator.hover();
       return `ok: hovered ${describeTarget(target)}`;
+    }
+    case 'upload': {
+      // The click a user makes, answered by the chooser it opens (design
+      // upload-a-file-the-test-declares, D1): it reaches a hidden input behind
+      // a label or a button, which has no ref of its own. The value is a
+      // declared path, never substituted (D3).
+      const target = requireTarget(action);
+      const declared = requireValue(action);
+      const file = ctx.uploads?.files.find((one) => one.declared === declared);
+      if (ctx.uploads === undefined || file === undefined) {
+        throw new ActionError(`"${declared}" is not one of this test's files, so nothing was uploaded.`);
+      }
+      const locator = await resolveTarget(page, target, ctx.resolveTimeoutMs);
+      const waiting = ctx.uploads.choosers.expect();
+      try {
+        await locator.click();
+      } catch (error) {
+        waiting.cancel();
+        throw error;
+      }
+      waiting.start(Math.min(ctx.resolveTimeoutMs ?? CHOOSER_WAIT_MS, CHOOSER_WAIT_MS));
+      const chooser = await waiting.chooser;
+      if (chooser === undefined) {
+        throw new UploadClickedError(
+          `${describeTarget(target)} was clicked and opened no file chooser, so nothing was uploaded. ` +
+            'Whatever that click did on the page has happened. Upload to the element that opens a file chooser.',
+        );
+      }
+      await chooser.setFiles(file.absolute);
+      return `ok: uploaded ${declared} to ${describeTarget(target)}`;
     }
     case 'fill': {
       const target = requireTarget(action);

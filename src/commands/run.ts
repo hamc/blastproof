@@ -807,7 +807,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
   const parsed: TestFile[] = [];
   for (const file of files) {
     try {
-      parsed.push(await parseTestFile(file));
+      parsed.push(await parseTestFile(file, options.cwd));
     } catch (error) {
       if (error instanceof TestFileError) {
         // A broken test file is a failure, not a crash: report it and keep going.

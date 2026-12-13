@@ -1,5 +1,7 @@
-import { readFile, readdir } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { z } from 'zod';
 import { deviceSchema } from '../config.js';
 import { parseYamlOrExplain } from '../yaml.js';
@@ -18,6 +20,7 @@ const testFileSchema = z.object({
   routes: z.array(z.string()).default([]),
   auth: z.boolean().default(true),
   device: deviceSchema.optional(),
+  files: z.array(z.string().min(1)).optional(),
 });
 
 export interface TestFile {
@@ -37,6 +40,17 @@ export interface TestFile {
   auth: boolean;
   /** The device this test runs as instead of `browser.device` (spec device-emulation). */
   device?: string;
+  /**
+   * The files the test may upload, as written and where each is on disk
+   * (design upload-a-file-the-test-declares, D2). Absent when it declares none.
+   */
+  files?: DeclaredFile[];
+}
+
+/** A `files:` entry: the path as the test wrote it, which the model names, and the checked file it resolves to. */
+export interface DeclaredFile {
+  declared: string;
+  absolute: string;
 }
 
 export class TestFileError extends Error {
@@ -53,7 +67,7 @@ function formatIssues(error: z.ZodError): string {
 }
 
 /** Parses and validates a single YAML test file. Throws TestFileError naming file and field. */
-export async function parseTestFile(filePath: string): Promise<TestFile> {
+export async function parseTestFile(filePath: string, root?: string): Promise<TestFile> {
   let raw: string;
   try {
     raw = await readFile(filePath, 'utf8');
@@ -75,7 +89,82 @@ export async function parseTestFile(filePath: string): Promise<TestFile> {
     throw new TestFileError(`Invalid test file ${filePath}:\n${formatIssues(result.error)}`);
   }
 
-  return { path: filePath, ...result.data };
+  const { files, ...fields } = result.data;
+  if (files === undefined) return { path: filePath, ...fields };
+  return { path: filePath, ...fields, files: await checkFiles(files, filePath, root ?? projectRootOf(filePath)) };
+}
+
+/**
+ * The project root a test file belongs to: the directory holding the
+ * `.blastproof/tests` it is under, or the working directory for a file outside
+ * one.
+ */
+function projectRootOf(filePath: string): string {
+  const absolute = path.resolve(filePath);
+  const marker = `${path.sep}${TESTS_RELATIVE_DIR}${path.sep}`;
+  const at = absolute.lastIndexOf(marker);
+  return at === -1 ? process.cwd() : absolute.slice(0, at);
+}
+
+/**
+ * Checks each `files:` entry when the test loads (design
+ * upload-a-file-the-test-declares, D2): relative, inside the project root once
+ * symbolic links are followed, an existing regular file, and not repeated. An
+ * upload sends the file's content to the application, and a test file can come
+ * from a pull request, so nothing outside the repository can be named.
+ */
+async function checkFiles(entries: string[], filePath: string, root: string): Promise<DeclaredFile[]> {
+  const refuse = (entry: string, why: string): never => {
+    throw new TestFileError(`Invalid test file ${filePath}:\n  - files: "${entry}" ${why}`);
+  };
+  let realRoot: string;
+  try {
+    realRoot = await realpath(root);
+  } catch {
+    throw new TestFileError(`Invalid test file ${filePath}:\n  - files: the project root ${root} cannot be read`);
+  }
+  const seen = new Set<string>();
+  const checked: DeclaredFile[] = [];
+  for (const entry of entries) {
+    if (path.isAbsolute(entry)) refuse(entry, 'is an absolute path; give it relative to the project root');
+    if (seen.has(entry)) refuse(entry, 'is listed twice');
+    seen.add(entry);
+    let absolute: string;
+    try {
+      absolute = await realpath(path.join(realRoot, entry));
+    } catch {
+      return refuse(entry, 'does not exist; paths are relative to the project root');
+    }
+    const relative = path.relative(realRoot, absolute);
+    if (relative === '' || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+      refuse(entry, 'is outside the project; a test can upload only files inside it');
+    }
+    if (!(await stat(absolute)).isFile()) refuse(entry, 'is not a file');
+    // Inside the project is not enough (review): `.env`, a captured session
+    // and `.git/config` are there too, and git ignores all but the last.
+    if (relative.split(path.sep).includes('.git')) refuse(entry, 'is inside .git; a test cannot upload it');
+    if (await ignoredByGit(realRoot, relative)) {
+      refuse(entry, 'is ignored by git, where credentials such as .env or a captured session live; upload a file the repository can hold');
+    }
+    checked.push({ declared: entry, absolute });
+  }
+  return checked;
+}
+
+const run = promisify(execFile);
+
+/**
+ * Whether git ignores `relative` in `root`'s repository. A file git tracks is
+ * not ignored, whatever the patterns say. Outside a repository, or without
+ * git, nothing is ignored, and the other checks still hold.
+ */
+async function ignoredByGit(root: string, relative: string): Promise<boolean> {
+  try {
+    await run('git', ['check-ignore', '-q', '--', relative], { cwd: root });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Recursively discovers `.yaml`/`.yml` test files under `dir`, in sorted path order. */
