@@ -396,9 +396,10 @@
         <span class="q">2 · Do your key flows avoid these?</span>
         <p><strong>Not supported yet:</strong></p>
         <ul class="nope">
-          <li>Dragging, file uploads</li>
+          <li>Dragging</li>
           <li>Multiple tabs</li>
         </ul>
+        <p>File uploads work: the test lists the files it may use under <code>files:</code>, and the agent picks one when a step asks for it.</p>
         <p>Browser pop-up dialogs (<code>confirm</code>, <code>alert</code>, <code>prompt</code>) work: the agent reads them and clicks the answer your step names.</p>
         <p>Embedded forms from another site, like a hosted payment form, work once that site is listed in <code>allowed_origins</code>.</p>
         <p>Windows hasn't been tested yet. Linux and macOS are fine.</p>
