@@ -5,6 +5,14 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.39.0] — 2026-12-13
+
+Minor. The agent can upload a file, which nothing could do before: a step that uploads failed
+every time. A test that does not declare `files:` runs as before, except that a click opening a
+file picker now says so in its result, and the agent's instructions name the new action.
+The reliability benchmark, now 12 tests and 19 mutants, was run on `gpt-6-luna` and
+`claude-haiku-5-5` before tagging: no wrong verdict in 155 runs on either.
+
 ### Added
 
 - **The agent uploads files** ([#22](https://github.com/hamc/blastproof/issues/22)). A new action,
