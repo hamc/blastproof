@@ -44,12 +44,16 @@ routes:
   # interception deterministic, which is why it is a route of its own rather than
   # a variant of index.html.
   "examples/demo-app/consent.html": ["/consent.html"]
+  # The upload journey (upload-a-file-the-test-declares, D8): a multipart form
+  # whose server confirms the file it received.
+  "examples/demo-app/returns.html": ["/returns"]
+  "examples/demo-app/returns-sent.html": ["/returns"]
   # Shared across every page: app.js holds all the business logic, style.css the
   # layout, serve.mjs the routing. A change to any of them can break any journey,
   # so each maps to the whole surface rather than to one page.
-  "examples/demo-app/app.js": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes"]
-  "examples/demo-app/style.css": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes"]
-  "examples/demo-app/serve.mjs": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes"]
+  "examples/demo-app/app.js": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns"]
+  "examples/demo-app/style.css": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns"]
+  "examples/demo-app/serve.mjs": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns"]
 
 # Files that cannot affect any page in the demo app.
 ignore:

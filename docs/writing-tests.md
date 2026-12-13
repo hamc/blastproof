@@ -20,6 +20,24 @@ steps:
 
 `priority` is P0–P2 (default P1). `tags`, `setup` steps, `auth` and `device` are optional — `auth: false` runs the test signed out, which a login test needs, and a selection in which *every* test declares it skips the login altogether. `device: Pixel 7` runs the test as a phone from [Playwright's device list](./configuration.md#device), so a responsive app's mobile interface can be tested beside its desktop one. `routes` declares the URLs a test covers, which is what `--impacted` selects on; write route strings consistently, since they compare by exact equality (`/cart` ≠ `/cart/`). `run` warns to stderr — non-fatal — when a test declares a route no `routes:` mapping declares, since that route contributes nothing to `--impacted` selection.
 
+### Uploading a file
+
+A test that uploads declares its files under `files:`, as paths relative to the project root, and its steps name them:
+
+```yaml
+summary: A return request sends a photo of the item
+files: [".blastproof/fixtures/photo.png"]
+steps:
+  - navigate to /returns
+  - upload .blastproof/fixtures/photo.png as the photo of the item
+  - submit the return request
+  - verify the page says the photo "photo.png" was received
+```
+
+The agent clicks the control that opens the file picker and chooses the file, whatever the control looks like: a file input, a label styled as a button, or a button that opens a hidden input. It can upload only a file the test declares. Each entry is checked when the test loads, and an absolute path, a path that leaves the project, a symbolic link to a file outside it, a file inside `.git` or a file git ignores fails the test file, so a test cannot send a file from elsewhere on the machine. One upload chooses one file. A drop zone that only takes a dragged file is not supported.
+
+Check the outcome the application shows after it received the file, such as its name in a confirmation, rather than the name beside the picker, which only says the file was chosen.
+
 ## Say what each step should produce
 
 This is the one rule that decides whether a suite works. An outside evaluation took the **same application, same suite, same version from Score 64 to Score 100 by rewriting two steps** — nothing else changed:
@@ -105,7 +123,7 @@ That test failed 3 runs of 3 written as one step, and passed 3 of 3 written this
 
 Not supported yet:
 
-- **scroll-to, drag and drop, file upload**
+- **scroll-to, drag and drop**
 - **multiple tabs**
 
 Native `alert`, `confirm` and `prompt` dialogs are supported: the agent reads the dialog and clicks the button the step calls for, so a step names the answer ("click Remove and accept the confirmation"), or the step after it does. Two limits. A step that starts with "confirm" only checks, like one that starts with "verify", so it cannot accept a dialog: write "accept the confirmation", not "confirm the removal". And a check answers only an `alert`, never a `confirm`, since that would change the application on a step that only looks. While a dialog is open the page behind it cannot be seen, so a check made then can only be about the dialog itself ("verify the app asks before removing the keyboard"); a check about the page fails until the dialog is answered.

@@ -434,11 +434,11 @@ class DialogPage implements PageLike {
   async screenshot(): Promise<void> {
     await this.blocked();
   }
-  on(_: 'dialog', listener: (dialog: DialogLike) => void): void {
-    this.dialogListener = listener;
+  on(event: string, listener: (dialog: DialogLike) => void): void {
+    if (event === 'dialog') this.dialogListener = listener;
   }
-  off(): void {
-    this.dialogListener = undefined;
+  off(event: string): void {
+    if (event === 'dialog') this.dialogListener = undefined;
   }
   context(): { newCDPSession: () => Promise<unknown> } {
     return {

@@ -172,6 +172,9 @@ async function runOnce(model: string, label: string, mutant: Mutant | undefined,
       await mkdir(path.join(project, '.blastproof'), { recursive: true });
       await cp(path.join(REPO_ROOT, '.blastproof', 'config.yaml'), path.join(project, '.blastproof', 'config.yaml'));
       await cp(path.join(REPO_ROOT, TESTS_RELATIVE_DIR), path.join(project, TESTS_RELATIVE_DIR), { recursive: true });
+      // The files tests upload (upload-a-file-the-test-declares, D8): a test
+      // whose fixture is missing fails to load, a false FAIL.
+      await cp(path.join(REPO_ROOT, '.blastproof', 'fixtures'), path.join(project, '.blastproof', 'fixtures'), { recursive: true });
       if (label !== 'record') await cp(recorded(model), path.join(project, REPLAY_RELATIVE), { recursive: true });
     }
     await materialize(appDir, mutant);

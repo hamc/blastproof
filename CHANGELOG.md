@@ -5,6 +5,20 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **The agent uploads files** ([#22](https://github.com/hamc/blastproof/issues/22)). A new action,
+  `upload`, clicks the control that opens the file picker and chooses a file, so an avatar, an
+  import or an attachment can be tested. It reaches a file input, a label styled as a button around
+  a hidden input, and a button that opens one. A test declares the files it may upload under
+  `files:`, relative to the project root, and a path outside the project (a symbolic link included),
+  inside `.git` or ignored by git fails the test file when it loads. The model chooses only among them. An upload counts as a
+  commit: the same file is not sent to the same control twice in a step, and a verification step
+  cannot upload. A click that opens a file picker without an upload now says so, where it used to
+  read as a click that did nothing, except on a button whose handler opens the picker a moment
+  later. The dogfood suite gains an upload journey, whose server
+  confirms the file it received.
+
 ## [0.38.0] — 2026-12-07
 
 Minor. Nothing that runs today changes: `llm.headers` is new and off unless set. A gateway in front

@@ -92,6 +92,48 @@ async function handleAddNote(req, res) {
   res.end();
 }
 
+// Server-held return requests for examples/demo-app/returns.html, in memory
+// like the notes.
+const returns = [];
+
+/**
+ * Reads a multipart return request with Node's own `Request.formData()` and
+ * redirects to a confirmation naming the photo it received, and its size
+ * (design upload-a-file-the-test-declares, D8). The server's word, not the
+ * page's: an input that changed but sent nothing reads "No photo received".
+ */
+async function handleReturnRequest(req, res) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const form = await new Request('http://demo.local/', {
+    method: 'POST',
+    headers: { 'content-type': req.headers['content-type'] ?? '' },
+    body: Buffer.concat(chunks),
+  }).formData();
+  const photo = form.get('photo');
+  const order = String(form.get('order') ?? '').trim();
+  const received = photo instanceof Blob && photo.size > 0 ? { name: photo.name, size: photo.size } : undefined;
+  returns.push({ order, received });
+  res.writeHead(303, { location: `/returns/sent?id=${returns.length - 1}` });
+  res.end();
+}
+
+async function renderReturn(url, res) {
+  const request = returns[Number(url.searchParams.get('id'))];
+  if (request === undefined) {
+    res.writeHead(404).end('Not found');
+    return;
+  }
+  const template = await readFile(path.join(root, 'returns-sent.html'), 'utf8');
+  const photo = request.received
+    ? `Photo received: ${escapeHtml(request.received.name)} (${request.received.size} bytes).`
+    : 'No photo received.';
+  // Replacer functions, so a `$` in what was posted is text, not a pattern.
+  const body = template.replace('__ORDER__', () => escapeHtml(request.order)).replace('__PHOTO__', () => photo);
+  res.writeHead(200, { 'content-type': MIME['.html'] });
+  res.end(body);
+}
+
 createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
@@ -101,6 +143,14 @@ createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/notes/add') {
       await handleAddNote(req, res);
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/returns/request') {
+      await handleReturnRequest(req, res);
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/returns/sent') {
+      await renderReturn(url, res);
       return;
     }
     if (req.method === 'GET' && (url.pathname === '/notes' || url.pathname === '/notes.html')) {

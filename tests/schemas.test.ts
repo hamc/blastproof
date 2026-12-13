@@ -6,7 +6,7 @@ describe('agentActionSchema', () => {
   const absent = { target: null, value: null, expectation: null };
 
   it('accepts all supported actions', () => {
-    for (const action of ['navigate', 'click', 'fill', 'press', 'select', 'hover', 'assert', 'done', 'fail']) {
+    for (const action of ['navigate', 'click', 'fill', 'press', 'select', 'hover', 'upload', 'assert', 'done', 'fail']) {
       const result = agentActionSchema.safeParse({ action, reasoning: 'because', ...absent });
       expect(result.success, action).toBe(true);
     }

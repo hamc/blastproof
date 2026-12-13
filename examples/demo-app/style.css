@@ -82,3 +82,13 @@ button,
     margin-bottom: 1rem;
   }
 }
+
+/* The photo control on the returns page: a label styled as a button around a
+   hidden file input (design upload-a-file-the-test-declares, D8). */
+.photo-picker {
+  justify-self: start;
+  padding: 0.4rem 0.9rem;
+  border-radius: 0.375rem;
+  border: 1px solid #8888;
+  cursor: pointer;
+}

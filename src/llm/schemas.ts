@@ -20,7 +20,7 @@ function absentAsNull<T extends z.ZodTypeAny>(schema: T) {
 }
 
 /** Every action the loop can take. Shared, so the two schemas below cannot disagree. */
-const ACTION_NAMES = ['navigate', 'click', 'fill', 'press', 'select', 'hover', 'assert', 'done', 'fail'] as const;
+const ACTION_NAMES = ['navigate', 'click', 'fill', 'press', 'select', 'hover', 'upload', 'assert', 'done', 'fail'] as const;
 
 /**
  * The single structured decision the LLM returns on every loop iteration (design D3).
@@ -48,7 +48,7 @@ export const agentActionSchema = z.object({
     z
       .string()
       .describe(
-        'Action payload: URL/path for navigate, text for fill, key for press (e.g. "Enter"), option label for select.',
+        'Action payload: URL/path for navigate, text for fill, key for press (e.g. "Enter"), option label for select, one of the listed files for upload.',
       ),
   ),
   reasoning: z.string().describe('One sentence explaining why this action moves the step forward.'),

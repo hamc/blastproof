@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Request a return — Blastproof Demo Shop</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <nav aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="login.html">Login</a>
+      <a href="cart.html">Cart</a>
+      <a href="orders.html">Orders</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Request a return</h1>
+    <p>Tell us which order to return and add a photo of the item.</p>
+    <!--
+      A plain multipart form, posted to the server, which confirms the file
+      name and size it received (design upload-a-file-the-test-declares, D8).
+      The photo control is a styled label around a hidden input, the shape most
+      applications use: the snapshot shows it as text, not as a button, and a
+      click on it opens the browser's file chooser.
+    -->
+    <form id="returns-form" method="post" action="/returns/request" enctype="multipart/form-data">
+      <div class="field">
+        <label for="order">Order number</label>
+        <input id="order" name="order" type="text" required />
+      </div>
+      <div class="field">
+        <label class="photo-picker">Add a photo<input id="photo" name="photo" type="file" accept="image/*" hidden /></label>
+        <span id="photo-chosen" class="hint">No photo chosen</span>
+      </div>
+      <button type="submit">Request return</button>
+    </form>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

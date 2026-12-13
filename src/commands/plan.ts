@@ -84,7 +84,7 @@ async function loadSuite(cwd: string): Promise<TestFile[]> {
   const parsed: TestFile[] = [];
   for (const file of files) {
     try {
-      parsed.push(await parseTestFile(file));
+      parsed.push(await parseTestFile(file, cwd));
     } catch (error) {
       if (error instanceof TestFileError) continue;
       throw error;

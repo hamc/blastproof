@@ -157,7 +157,7 @@ export function replayFile(cwd: string, testPath: string): string {
  * from a file edited by hand or another version, and would close or fail a step
  * with no model asked (third review).
  */
-const PERFORMED_ACTIONS: ReadonlySet<string> = new Set(['navigate', 'click', 'fill', 'press', 'select', 'hover']);
+const PERFORMED_ACTIONS: ReadonlySet<string> = new Set(['navigate', 'click', 'fill', 'press', 'select', 'hover', 'upload']);
 
 /** A field left out, or a string: a file edited by hand must not reach the loop as another type. */
 const optionalString = (value: unknown): boolean => value === undefined || typeof value === 'string';

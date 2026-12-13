@@ -1,0 +1,15 @@
+summary: A return request uploads a photo of the item, and the server receives it
+priority: P1
+tags: [returns, upload]
+routes: ["/returns"]
+# The upload journey (design upload-a-file-the-test-declares, D8). The photo
+# control is a styled label around a hidden file input, so the snapshot shows
+# it as text. The confirmation is the server's, naming the file it received:
+# an input that changed but sent nothing fails the last step.
+files: [".blastproof/fixtures/photo.png"]
+steps:
+  - navigate to /returns
+  - fill the order number field with BP-1001
+  - upload .blastproof/fixtures/photo.png as the photo of the item
+  - submit the return request
+  - verify the page says the photo "photo.png" was received

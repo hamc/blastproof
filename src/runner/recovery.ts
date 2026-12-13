@@ -14,9 +14,10 @@ import { FIELD_ROLES, snapshotFields } from './snapshot.js';
  * `navigate` is a GET whose entire effect is visible in the very next
  * snapshot, and refusing it would remove the model's only way to restore
  * preconditions while protecting nothing. `assert` never mutates by
- * definition.
+ * definition. An `upload` is one: many applications send a file as soon as it
+ * is chosen (design upload-a-file-the-test-declares, D4).
  */
-const COMMIT_ACTIONS: ReadonlySet<string> = new Set(['click', 'press']);
+const COMMIT_ACTIONS: ReadonlySet<string> = new Set(['click', 'press', 'upload']);
 
 /**
  * The keys that activate a control. A `press` only commits when it is one of
@@ -247,6 +248,10 @@ export class StepRecovery {
    * a step instead of closing it.
    */
   readonly checksAfterActing: boolean;
+  /** The test's `files:` as written, the only values an upload may name (design upload-a-file-the-test-declares, D3). */
+  private readonly files: readonly string[];
+  /** The controls an upload clicked that opened no file chooser. */
+  private readonly noChooser = new Set<string>();
 
   /**
    * `step` is the step as written: the first source a typed value may come
@@ -256,8 +261,9 @@ export class StepRecovery {
    * after it (design an-action-step-takes-the-next-check, D4): a value only
    * that check names is one the page should show, not one to type.
    */
-  constructor(step: string, judged: string = step) {
+  constructor(step: string, judged: string = step, files: readonly string[] = []) {
     this.step = step;
+    this.files = files;
     this.readable = [normalise(step)];
     this.verifies = isVerificationStep(judged);
     // Joined, it checks by construction, whatever an unbalanced quote in the
@@ -295,6 +301,21 @@ export class StepRecovery {
    */
   get acted(): boolean {
     return this.history.length > 0;
+  }
+
+  /**
+   * Records an upload whose click landed and opened no file chooser (design
+   * upload-a-file-the-test-declares, D1). The click may have done something, a
+   * form submitted, so clicking that control again, or uploading to it again,
+   * is refused as a repeat. It is not a success: nothing was uploaded, so it
+   * does not count toward {@link acted}, and `done` is still refused on it
+   * alone (second review).
+   */
+  clickedWithoutChooser(upload: AgentAction): void {
+    const click = identity({ ...upload, action: 'click', value: undefined });
+    this.performed.add(click);
+    this.commitPages.set(click, this.lastObserved);
+    this.noChooser.add(fieldKey(upload.target ?? {}));
   }
 
   /** Records an action that was actually performed and succeeded. */
@@ -352,8 +373,33 @@ export class StepRecovery {
       // (design answer-native-dialogs, D6); no other dialog.
       (answers === 'alert' ? undefined : this.verificationRefusal(action)) ??
       (answers === undefined ? this.repeatedCommitRefusal(action, activates) : undefined) ??
+      this.uploadRefusal(action) ??
       this.redactionLabelRefusal(action) ??
       this.unsourcedValueRefusal(action)
+    );
+  }
+
+  /**
+   * Refuses an upload of a file the test does not declare (design
+   * upload-a-file-the-test-declares, D3). The value is compared as written: the
+   * model chooses from a closed list, which is a stricter rule than the typed
+   * value's source check, as the origin check is for `navigate`.
+   */
+  private uploadRefusal(action: AgentAction): string | undefined {
+    if (action.action !== 'upload') return undefined;
+    if (this.noChooser.has(fieldKey(action.target ?? {}))) {
+      return (
+        'refused: nothing was uploaded, because this element was already clicked in this step and opened no file chooser. ' +
+        'Clicking it again repeats whatever that click did. Upload to another element that opens a file chooser, or fail the step.'
+      );
+    }
+    if (this.files.length === 0) {
+      return 'refused: nothing was uploaded, because this test declares no files to upload. Add the file under files: in the test file.';
+    }
+    if (action.value !== undefined && this.files.includes(action.value)) return undefined;
+    return (
+      `refused: nothing was uploaded, because ${action.value === undefined ? 'no file was named' : `"${action.value}" is not one of this test's files`}. ` +
+      `Upload one of: ${this.files.join(', ')}, written exactly as here.`
     );
   }
 
@@ -394,7 +440,7 @@ export class StepRecovery {
   private verificationRefusal(action: AgentAction): string | undefined {
     if (!this.verifies || !isCommit(action)) return undefined;
     return (
-      'refused: this step only verifies — it does not ask you to change anything, so clicking or pressing here ' +
+      'refused: this step only verifies — it does not ask you to change anything, so clicking, pressing or uploading here ' +
       'could make the check pass by producing what it checks. Assert what the page shows. If what the step names ' +
       'is on another page, navigate there. If it is not shown, fail the step.'
     );
@@ -406,7 +452,19 @@ export class StepRecovery {
     const own = this.performed.has(identity(action));
     if (!own && !this.performed.has(commit)) return undefined;
     const control = activatedControl(action, activates);
-    if (this.followsItselfOnAMovedPage(commit, identity(action), control !== undefined)) return undefined;
+    // The click an upload made (design upload-a-file-the-test-declares, D1),
+    // named as that: the model never sent a click, and a refusal it reads as
+    // false is one it insists against (#205, third review).
+    if (action.action !== 'upload' && this.noChooser.has(fieldKey(control ?? action.target ?? {}))) {
+      return (
+        'refused: nothing was done, because your upload to this element already clicked it in this step, and it opened ' +
+        'no file chooser. Clicking it again repeats whatever that click did. Check the record of what you have already ' +
+        'done, verify the step\'s outcome another way, or fail the step.'
+      );
+    }
+    // An upload changes the page it is on (the chosen file's name, a
+    // thumbnail), so a moved page is no sign of a next page for it (review).
+    if (action.action !== 'upload' && this.followsItselfOnAMovedPage(commit, identity(action), control !== undefined)) return undefined;
     if (this.pressedInANewField(action, commit)) return undefined;
     const rest =
       `It is the same control even under a new ref: refs are renumbered when the page changes. Repeating something that commits repeats whatever it changed in the application. If the page no longer ` +

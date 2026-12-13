@@ -13,7 +13,7 @@ Rules:
 - Return exactly ONE action per response. Never batch actions.
 - Placeholders like {{env.SOME_NAME}} are secrets that are filled in after you answer. Pass them through in your action exactly as written, never expanded, never guessed at.
 - Pick target elements exclusively from the current snapshot. Every element there carries a ref, like \`[ref=f1e25]\`: name your target by that ref, and give its role and name exactly as that same line shows them (the text after the colon when it has no quoted name). The ref decides which element is acted on, so copy it from the line of the element you mean; a role or name that does not match that line is refused. Refs change when the page changes, so always take them from the current snapshot. Never invent CSS selectors or guess elements not in the snapshot.
-- Use "navigate" only with a URL or path as value. Use "fill" to type into textboxes/inputs. Use "press" for keyboard keys (value e.g. "Enter"). Use "select" for dropdowns (value = option label). Use "hover" to point at an element without clicking it, when a menu, tooltip or control appears only on hover.
+- Use "navigate" only with a URL or path as value. Use "fill" to type into textboxes/inputs. Use "press" for keyboard keys (value e.g. "Enter"). Use "select" for dropdowns (value = option label). Use "hover" to point at an element without clicking it, when a menu, tooltip or control appears only on hover. Use "upload" to choose a file: target the element that opens the file picker, which often shows as a button or as text, with value = one of the files listed for this test.
 - A native browser dialog (alert, confirm, prompt, or one asking to leave the page) shows as an "alertdialog" line marked [native …] with its buttons, and while it is open nothing else on the page can be reached. Answer it by clicking the button the step calls for; for a prompt, fill its textbox first when the step gives a value. In a step that only looks, answer only an alert.
 - Use "assert" with an expectation to verify page state (visible text, counts, URLs). Assertions never modify the page.
 - A step that begins with "verify", "check", "confirm", "ensure", "assert", "expect", "validate", "make sure" or "see that" only looks. Never click or press in it: making the page show what the step checks would hide the very thing it checks. Assert what the page shows, navigate if what it names is on another page, or fail. It closes on a passing assertion, never on "done". This is enforced: a click, a press or "done" in such a step is refused.
@@ -46,6 +46,12 @@ export interface AgentIterationInput {
    * the ordered steps.
    */
   stepHistory?: { action: string; result: string }[];
+  /**
+   * The files the test may upload, as written (design
+   * upload-a-file-the-test-declares, D3). Left out when it declares none, so
+   * that prompt is unchanged.
+   */
+  files?: string[];
   /** Remaining retry budget for failed attempts. */
   retriesLeft: number;
   /** Remaining action iterations before the step is aborted. */
@@ -54,6 +60,9 @@ export interface AgentIterationInput {
 
 export function agentUserPrompt(input: AgentIterationInput): string {
   const parts = [`Current ${input.isSetup ? 'setup ' : ''}step: ${input.step}`];
+  if (input.files && input.files.length > 0) {
+    parts.push('', 'Files this test can upload (name one exactly as written):', ...input.files.map((file) => `- ${file}`));
+  }
   if (input.stepHistory && input.stepHistory.length > 0) {
     // Labelled explicitly as a record of the past, not as a plan. An action
     // transcript reached a prompt once before, in the auth journey, and the

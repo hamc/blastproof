@@ -140,6 +140,18 @@
     });
   }
 
+  // --- returns ----------------------------------------------------------------
+  // Shows the chosen photo's name beside the picker, as most upload controls
+  // do. The page's word only: the confirmation the dogfood test checks is the
+  // server's (design upload-a-file-the-test-declares, D8).
+  var photo = document.getElementById('photo');
+  if (photo) {
+    photo.addEventListener('change', function () {
+      var chosen = photo.files && photo.files[0];
+      document.getElementById('photo-chosen').textContent = chosen ? 'Chosen: ' + chosen.name : 'No photo chosen';
+    });
+  }
+
   // --- cart -------------------------------------------------------------------
   var cartList = document.getElementById('cart-items');
   if (cartList) {

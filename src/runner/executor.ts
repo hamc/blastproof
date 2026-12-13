@@ -11,12 +11,14 @@ import {
   isOriginAllowed,
   performAction,
   submitControlOf,
+  UploadClickedError,
   type PageLike,
 } from './actions.js';
 import { referencedEnvVars } from './env.js';
 import { indexRefs, snapshotCutAt, withoutRefs, type FrameBoundary } from './snapshot.js';
 import { StepRecovery, describeAction, type StepHistoryEntry } from './recovery.js';
 import { isDialogRef, watchDialogs, type DialogWatch } from './dialog.js';
+import { watchFileChoosers, type FileChooserWatch } from './filechooser.js';
 import { withNextCheck } from './authoring.js';
 import {
   replayedDecision,
@@ -364,14 +366,31 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
     allowedOriginsFor(options.baseUrl, options.allowedOrigins),
     options.onHiddenDialog,
   );
+  // Every file chooser too (design upload-a-file-the-test-declares, D5).
+  const choosers = watchFileChoosers(page);
   try {
-    return await runTest(page, test, options, dialogs);
+    return await runTest(page, test, options, dialogs, choosers);
   } finally {
+    choosers.close();
     await dialogs.close();
   }
 }
 
-async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions, dialogs: DialogWatch): Promise<TestResult> {
+/**
+ * Added to the result of an action that opened a file chooser no upload asked
+ * for (design upload-a-file-the-test-declares, D5): the snapshot shows a file
+ * control as a plain button, and the click otherwise reads as having worked.
+ */
+export const UNREQUESTED_CHOOSER_NOTE =
+  '; a file chooser opened and nothing was chosen. To choose a file, use upload on this element.';
+
+async function runTest(
+  page: PageLike,
+  test: TestFile,
+  options: ExecutorOptions,
+  dialogs: DialogWatch,
+  choosers: FileChooserWatch,
+): Promise<TestResult> {
   const {
     brain,
     sessionDir,
@@ -391,6 +410,9 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
     replay,
   } = options;
   const savedByKey = new Map((replay?.saved ?? []).map((entry) => [entry.key, entry]));
+  // The files an upload may name, as the test wrote them (design
+  // upload-a-file-the-test-declares, D3).
+  const declaredFiles = (test.files ?? []).map((file) => file.declared);
   // What this run hands back for saving: the passing steps as performed now,
   // and the saved steps whose replay ended (design D6).
   const replayOutcome: ReplayOutcome = { steps: [], ended: [] };
@@ -507,7 +529,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
     // rule (design contained-recovery, D1) — there is no reset to forget. The
     // step's own text is its first readable source: a value the step names is
     // one the model may type (design refuse-an-invented-value, D3).
-    const recovery = new StepRecovery(written, step);
+    const recovery = new StepRecovery(written, step, declaredFiles);
     // The acting model's record: the recovery's, plus the checks that failed
     // and what each action changed on the page (design
     // tell-the-agent-what-its-action-did, D1). The judge keeps the recovery's.
@@ -641,6 +663,13 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
             acted.result += note;
             lastResult += note;
           }
+          // A chooser the action opened, read after the settle and the
+          // snapshot, since a handler can open one after the action returned
+          // (design upload-a-file-the-test-declares, D5).
+          if (choosers.takeUnrequested() && acted !== undefined && lastResult !== undefined) {
+            acted.result += UNREQUESTED_CHOOSER_NOTE;
+            lastResult += UNREQUESTED_CHOOSER_NOTE;
+          }
           pageActedOn = undefined;
         }
 
@@ -662,6 +691,7 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
             // D2): a model told the check acts to make it true (#139).
             step: written,
             isSetup: setup,
+            ...(declaredFiles.length > 0 ? { files: declaredFiles } : {}),
             snapshot: maskedSnap,
             lastResult: lastResult === undefined ? undefined : mask(lastResult),
             // Already masked when recorded, on the same boundary as everything
@@ -946,12 +976,15 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
         // The dialog an answer is for, saved with it (design D7).
         const answeredName = answers === undefined ? undefined : dialogs.name();
         try {
+          // A chooser left over from before this action is not this action's.
+          choosers.takeUnrequested();
           const performing = performAction(page, action, {
             baseUrl,
             allowedOrigins,
             resolveValue,
             resolveTimeoutMs: timeoutMs,
             dialogs,
+            uploads: { files: test.files ?? [], choosers },
           });
           // An action that opens a native dialog returns when it opens, and
           // the rest of it settles after the answer (design
@@ -965,7 +998,18 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           if (raced.opened) {
             result = `ok: ${describeAction(action)}, which opened ${dialogs.describe()}`;
             activated = activates;
-            dialogs.keep(raced.rest.then(() => activates?.activated()));
+            dialogs.keep(
+              raced.rest.then(
+                () => activates?.activated(),
+                (error: unknown) => {
+                  // An upload whose click asked first and then opened no
+                  // chooser clicked the control all the same (design
+                  // upload-a-file-the-test-declares, D1; third review).
+                  if (error instanceof UploadClickedError) recovery.clickedWithoutChooser(action);
+                  throw error;
+                },
+              ),
+            );
           } else {
             result = raced.value;
             // Recorded as the button's click only when the press clicked it: Enter
@@ -1024,6 +1068,12 @@ async function runTest(page: PageLike, test: TestFile, options: ExecutorOptions,
           void activates?.activated();
           lastResult = `error: ${error instanceof Error ? error.message : String(error)}`;
           emitAction(index, action, lastResult);
+          if (error instanceof UploadClickedError) {
+            // The click landed (design upload-a-file-the-test-declares, D1):
+            // clicking or uploading to that control again is a repeat, and
+            // nothing counts as done (review).
+            recovery.clickedWithoutChooser(action);
+          }
           if (replayed) {
             endReplay(`a saved action failed (${lastResult})`);
             continue;
