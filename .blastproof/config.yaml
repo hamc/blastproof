@@ -48,12 +48,16 @@ routes:
   # whose server confirms the file it received.
   "examples/demo-app/returns.html": ["/returns"]
   "examples/demo-app/returns-sent.html": ["/returns"]
+  # The popup journey (follow-a-new-tab, D9): a consent window that tells its
+  # opener and closes itself.
+  "examples/demo-app/connect.html": ["/connect"]
+  "examples/demo-app/calendar-access.html": ["/connect"]
   # Shared across every page: app.js holds all the business logic, style.css the
   # layout, serve.mjs the routing. A change to any of them can break any journey,
   # so each maps to the whole surface rather than to one page.
-  "examples/demo-app/app.js": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns"]
-  "examples/demo-app/style.css": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns"]
-  "examples/demo-app/serve.mjs": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns"]
+  "examples/demo-app/app.js": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns", "/connect"]
+  "examples/demo-app/style.css": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns", "/connect"]
+  "examples/demo-app/serve.mjs": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns", "/connect"]
 
 # Files that cannot affect any page in the demo app.
 ignore:

@@ -325,6 +325,7 @@ export class StepRecovery {
     result: string,
     activates?: ActivatedControl,
     answers?: DialogAnswer,
+    switchesTab = false,
   ): void {
     // Under both: the control it activated, so the button is refused after
     // Enter, and its own, for a later press whose control cannot be found.
@@ -335,7 +336,9 @@ export class StepRecovery {
     // answer-native-dialogs, D6): the next dialog's OK has the same role and
     // name, and the click that opened it is the commit already recorded. It is
     // still the last success, so the opener after it is not "back to back".
-    if (answers === undefined) {
+    // Nor is a tab switch (design follow-a-new-tab, D3): it changes what is
+    // seen, and nothing in the application.
+    if (answers === undefined && !switchesTab) {
       this.performed.add(identity(action));
       this.performed.add(commit);
       if (isCommit(action)) this.commitPages.set(commit, this.lastObserved);
@@ -367,7 +370,15 @@ export class StepRecovery {
    * allowed duplicate commit costs a silent extra row in someone's database,
    * and #28 has now produced one on three applications.
    */
-  refusalFor(action: AgentAction, activates?: ActivatedControl, answers?: DialogAnswer): string | undefined {
+  refusalFor(
+    action: AgentAction,
+    activates?: ActivatedControl,
+    answers?: DialogAnswer,
+    switchesTab = false,
+  ): string | undefined {
+    // A tab switch changes what is seen and nothing in the application (design
+    // follow-a-new-tab, D3), so a check may make one and it is never a repeat.
+    if (switchesTab) return undefined;
     return (
       // A check may answer an alert, which has one button and decides nothing
       // (design answer-native-dialogs, D6); no other dialog.

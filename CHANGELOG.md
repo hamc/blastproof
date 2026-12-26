@@ -5,6 +5,28 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **The agent follows new tabs and popups** ([#22](https://github.com/hamc/blastproof/issues/22)).
+  A link that opens in a new tab, a consent window or a sign-in popup used to be invisible: the
+  click read as having done nothing. The agent now moves to a new tab, as a browser brings it to
+  the front, and back to the page that opened it when that tab closes itself. While more than one
+  tab is open, the snapshot starts with a list of them, and a click on one switches to it, in a
+  check too. A tab outside `base_url` and `allowed_origins` is not followed and nothing in it is
+  read; the action that opened it names its origin. Native dialogs and file pickers work in every
+  tab. A test that never opens a second tab sees exactly what it saw before. One that passed
+  because a popup was ignored, and acts on the page behind it, may now need a step that switches
+  back to that tab. The dogfood suite gains a consent-window journey.
+
+### Fixed
+
+- **A blank page is no longer read once the application has opened.** A window from outside
+  `base_url` and `allowed_origins` that the application opened without `noopener` could send the
+  page that opened it to `about:blank` and write into it, and the agent read and acted on what it
+  wrote. A page that turns blank during a test now fails the step, as a page outside the allowed
+  origins does. So does a page the application itself sends to `about:blank` and writes into, a
+  print view for instance, which used to be read.
+
 ## [0.39.0] — 2026-12-13
 
 Minor. The agent can upload a file, which nothing could do before: a step that uploads failed

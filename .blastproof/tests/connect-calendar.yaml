@@ -1,0 +1,11 @@
+summary: Connecting the calendar through its consent window marks it connected
+priority: P1
+tags: [calendar, popup]
+routes: ["/connect"]
+# The popup journey (design follow-a-new-tab, D9). "Connect calendar" opens a
+# consent window; its "Allow" tells the page and closes the window, and the
+# agent is back on the page that opened it for the check.
+steps:
+  - navigate to /connect
+  - click "Connect calendar" and allow access in the window that opens
+  - verify the page says the calendar is connected

@@ -1,5 +1,6 @@
 import type { AgentAction, AgentTarget } from '../llm/schemas.js';
 import type { DialogWatch } from './dialog.js';
+import type { TabSet } from './tabs.js';
 import type { FileChooserWatch } from './filechooser.js';
 import type { DeclaredFile } from './testfile.js';
 import type { SnapshotElement } from './snapshot.js';
@@ -96,6 +97,11 @@ export interface ActionContext {
    * upload-a-file-the-test-declares, D1, D3). Without them an upload fails.
    */
   uploads?: { files: readonly DeclaredFile[]; choosers: Pick<FileChooserWatch, 'expect'> };
+  /**
+   * The test's tabs (design follow-a-new-tab, D3): a click on a tab of the
+   * list switches to it, and never reaches `aria-ref=`.
+   */
+  tabs?: Pick<TabSet, 'switching' | 'switchTo'>;
 }
 
 /**
@@ -391,6 +397,7 @@ async function performResolvedAction(
   if (ctx.dialogs?.answering(action) !== undefined) {
     return ctx.dialogs.perform(action, action.value === undefined ? undefined : resolve(action.value, ctx));
   }
+  if (ctx.tabs?.switching(action)) return ctx.tabs.switchTo(action);
   switch (action.action) {
     case 'navigate': {
       const value = resolve(requireValue(action), ctx);

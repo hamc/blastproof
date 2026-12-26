@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Connect your calendar — Blastproof Demo Shop</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <nav aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="orders.html">Orders</a>
+      <a href="account.html">Account</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Connect your calendar</h1>
+    <p>Delivery slots are added to your calendar once you allow it.</p>
+    <!--
+      The popup journey (design follow-a-new-tab, D9): the button opens a
+      consent window, the shape a sign-in or an integration uses. Its "Allow"
+      tells this page and closes the window, and only then does the status
+      below change.
+    -->
+    <button type="button" id="connect-calendar">Connect calendar</button>
+    <p id="calendar-status" role="status">Calendar not connected</p>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -109,6 +109,12 @@ included, or one inside `.git` or ignored by git, fails the test file when it
 loads. Check what the application shows
 after it received the file, not the name beside the picker.
 
+A new tab or popup the application opens is followed, and a window that closes
+itself returns the agent to the page that opened it, so write the journey as a
+person sees it: `click "Connect calendar" and allow access in the window that
+opens`. A window outside `base_url` and `allowed_origins` is never read; a
+sign-in through another provider needs its origin in `allowed_origins`.
+
 `routes:` compares by exact string equality — `/cart` and `/cart/` are different routes. A test declaring a route that no `routes:` mapping in `config.yaml` declares gets a warning, because it contributes nothing to `--impacted` selection.
 
 Tests live in `.blastproof/tests/*.yaml`. Only `.yaml` and `.yml` are discovered, which is why templates ship as `.yaml.example`.
