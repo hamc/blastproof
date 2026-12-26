@@ -152,6 +152,31 @@
     });
   }
 
+  // --- calendar ---------------------------------------------------------------
+  // A consent window, as an integration or a sign-in opens one (design
+  // follow-a-new-tab, D9). The window tells the page that opened it, then
+  // closes itself; the page changes only on that message.
+  var connectCalendar = document.getElementById('connect-calendar');
+  if (connectCalendar) {
+    connectCalendar.addEventListener('click', function () {
+      window.open('calendar-access.html', 'calendar-access', 'width=480,height=600');
+    });
+    window.addEventListener('message', function (event) {
+      if (event.origin !== window.location.origin || event.data !== 'calendar-allowed') return;
+      document.getElementById('calendar-status').textContent = 'Calendar connected';
+    });
+  }
+  var calendarAllow = document.getElementById('calendar-allow');
+  if (calendarAllow) {
+    calendarAllow.addEventListener('click', function () {
+      if (window.opener) window.opener.postMessage('calendar-allowed', window.location.origin);
+      window.close();
+    });
+    document.getElementById('calendar-deny').addEventListener('click', function () {
+      window.close();
+    });
+  }
+
   // --- cart -------------------------------------------------------------------
   var cartList = document.getElementById('cart-items');
   if (cartList) {

@@ -282,5 +282,19 @@
         "replace": "type=\"file\""
       }
     ]
+  },
+  {
+    "id": "consent-not-sent",
+    "class": "literal",
+    "test": ".blastproof/tests/connect-calendar.yaml",
+    "step": "verify the page says the calendar is connected",
+    "bug": "the consent window's Allow closes the window without telling the page that opened it, so the calendar is never connected",
+    "edits": [
+      {
+        "file": "app.js",
+        "find": "if (window.opener) window.opener.postMessage('calendar-allowed', window.location.origin);\n",
+        "replace": ""
+      }
+    ]
   }
 ]

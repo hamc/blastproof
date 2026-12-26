@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { AgentAction } from '../llm/schemas.js';
 import type { SnapshotElement } from './snapshot.js';
+import { isTabRef } from './tabs.js';
 
 /**
  * The actions of a passing step, saved so the next run can perform them without
@@ -33,6 +34,12 @@ export interface SavedAction {
    * on a dialog of that name, and a saved page action never on a dialog.
    */
   dialog?: string;
+  /**
+   * For a switch to another browser tab (design follow-a-new-tab, D7;
+   * review): replayed only onto a tab of the list, and a saved page action
+   * never onto one, since an application's own `tab` elements share the role.
+   */
+  tab?: true;
 }
 
 /** How the step closed: on `done`, or on a judgment that passed this claim. */
@@ -86,6 +93,7 @@ function normalise(text: string | undefined): string {
 export function refOf(saved: SavedAction, refs: ReadonlyMap<string, SnapshotElement>): string | undefined {
   let found: string | undefined;
   for (const [ref, element] of refs) {
+    if (isTabRef(ref) !== (saved.tab === true)) continue;
     if (normalise(element.role) !== normalise(saved.role)) continue;
     if (normalise(element.name ?? element.text) !== normalise(saved.name)) continue;
     if (found !== undefined) return undefined;
@@ -172,7 +180,8 @@ function isSavedAction(value: unknown): value is SavedAction {
     optionalString(action.role) &&
     optionalString(action.name) &&
     optionalString(action.value) &&
-    optionalString(action.dialog)
+    optionalString(action.dialog) &&
+    (action.tab === undefined || action.tab === true)
   );
 }
 

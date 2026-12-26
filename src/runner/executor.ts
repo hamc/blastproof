@@ -17,8 +17,9 @@ import {
 import { referencedEnvVars } from './env.js';
 import { indexRefs, snapshotCutAt, withoutRefs, type FrameBoundary } from './snapshot.js';
 import { StepRecovery, describeAction, type StepHistoryEntry } from './recovery.js';
-import { isDialogRef, watchDialogs, type DialogWatch } from './dialog.js';
-import { watchFileChoosers, type FileChooserWatch } from './filechooser.js';
+import { isDialogRef, watchDialogs } from './dialog.js';
+import { watchFileChoosers } from './filechooser.js';
+import { TabSet, withoutTabList } from './tabs.js';
 import { withNextCheck } from './authoring.js';
 import {
   replayedDecision,
@@ -361,18 +362,17 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
   // Held for the whole test, and let go of whatever ends it (design
   // answer-native-dialogs, D8): a dialog left open would keep the page from
   // closing.
-  const dialogs = await watchDialogs(
-    page,
-    allowedOriginsFor(options.baseUrl, options.allowedOrigins),
-    options.onHiddenDialog,
-  );
-  // Every file chooser too (design upload-a-file-the-test-declares, D5).
-  const choosers = watchFileChoosers(page);
+  // Every file chooser too (design upload-a-file-the-test-declares, D5). Each
+  // tab the test opens gets its own of both (design follow-a-new-tab, D5).
+  const boundary = allowedOriginsFor(options.baseUrl, options.allowedOrigins);
+  const tabs = await TabSet.start(page, boundary, async (opened) => ({
+    dialogs: await watchDialogs(opened, boundary, options.onHiddenDialog),
+    choosers: watchFileChoosers(opened),
+  }));
   try {
-    return await runTest(page, test, options, dialogs, choosers);
+    return await runTest(tabs, test, options);
   } finally {
-    choosers.close();
-    await dialogs.close();
+    await tabs.close();
   }
 }
 
@@ -384,13 +384,12 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
 export const UNREQUESTED_CHOOSER_NOTE =
   '; a file chooser opened and nothing was chosen. To choose a file, use upload on this element.';
 
-async function runTest(
-  page: PageLike,
-  test: TestFile,
-  options: ExecutorOptions,
-  dialogs: DialogWatch,
-  choosers: FileChooserWatch,
-): Promise<TestResult> {
+async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): Promise<TestResult> {
+  // The current tab and its watches (design follow-a-new-tab, D1, D5),
+  // changed only by `followTabs`, just before a snapshot.
+  let page = tabs.current;
+  let dialogs = tabs.dialogs;
+  let choosers = tabs.choosers;
   const {
     brain,
     sessionDir,
@@ -420,6 +419,24 @@ async function runTest(
   // navigate target against, and frames are shown by, so the checks cannot
   // drift (design D3; show-frames-from-declared-origins, D1).
   const boundary = allowedOriginsFor(baseUrl, allowedOrigins);
+  // Whether the page the agent is on may be read: inside the allowed origins
+  // and not blank (design follow-a-new-tab, D4; second review). Checked from
+  // the first step on, after the test has opened the application.
+  const inPage = (url: string): boolean => isOriginAllowed(url, boundary) && !url.startsWith('about:');
+  // A snapshot taken outside the loop's own check, by the judgment's second
+  // look and the look again before a `fail` (third review): the page may
+  // have left during the wait before it.
+  const checkedSnapshot = async (page: PageLike): Promise<string> => {
+    if (!inPage(page.url())) {
+      throw new StepFailure(
+        page.url().startsWith('about:')
+          ? 'The page left the application: it is a blank page, which any origin can write into, so it is not read.'
+          : `The page left the application: ${page.url()} is outside ${describeBoundary(boundary)}. ` +
+              'Add it to allowed_origins in .blastproof/config.yaml if the app legitimately spans hosts.',
+      );
+    }
+    return takeSnapshot(page);
+  };
   // The default snapshotter alone honours `maxSnapshotLines`; an injected fake
   // (every unit test) fully replaces it and ignores the cap, as before.
   const pageSnapshot =
@@ -433,11 +450,19 @@ async function runTest(
   // action or the page itself, and in whichever step.
   let lastPageView: string | undefined;
   let pageBeforeDialog: string | undefined;
+  // The tab list heads the snapshot while more than one tab is open (design
+  // follow-a-new-tab, D3). Under a dialog it follows it, so the dialog's own
+  // line stays first, where the judge recognises it.
+  const withTabs = (body: string, dialog: boolean): string => {
+    const list = tabs.lines();
+    if (list === undefined) return body;
+    return dialog ? `${body}\n${list}` : `${list}\n${body}`;
+  };
   const takeSnapshot = async (page: PageLike): Promise<string> => {
     const shown = dialogs.lines();
     if (shown !== undefined) {
       pageBeforeDialog ??= lastPageView;
-      return shown;
+      return withTabs(shown, true);
     }
     const raced = await dialogs.race(pageSnapshot(page));
     if (raced.opened) {
@@ -445,10 +470,31 @@ async function runTest(
       // renumber refs after the next one (second review).
       dialogs.keep(raced.rest);
       pageBeforeDialog ??= lastPageView;
-      return dialogs.lines()!;
+      return withTabs(dialogs.lines()!, true);
     }
+    // The page alone, for comparing it with the page after a dialog (review).
     lastPageView = withoutRefs(mask(raced.value));
-    return raced.value;
+    return withTabs(raced.value, false);
+  };
+  // What the executor last read in each tab, for the dialog note when it
+  // comes back to one (design follow-a-new-tab, D5).
+  const views = new Map<PageLike, string | undefined>();
+  // Makes the tab the set says is current the one read and acted on, and
+  // returns what changed for the record (design follow-a-new-tab, D1, D2).
+  // Called after the settle wait and before the origin check and the
+  // snapshot, and nowhere else: never between a snapshot and its action.
+  const followTabs = async (): Promise<{ notes: string[]; switched: boolean }> => {
+    const { notes, allClosed } = await tabs.sync();
+    if (allClosed) throw new StepFailure('every tab of this test closed');
+    if (tabs.current === page) return { notes, switched: false };
+    views.set(page, lastPageView);
+    page = tabs.current;
+    dialogs = tabs.dialogs;
+    choosers = tabs.choosers;
+    lastPageView = views.get(page);
+    pageBeforeDialog = undefined;
+    await settle();
+    return { notes, switched: true };
   };
   // Every wait for the page first lets the rest of an action a dialog
   // interrupted finish, and ends when a dialog opens (design D4). Returns what
@@ -542,6 +588,10 @@ async function runTest(
     // (design answer-native-dialogs, D4). Measured on Haiku: told only that it
     // dismissed the dialog, it clicked Remove again to reopen it, 5 runs in 5.
     let answeredDialog = false;
+    // Whether the agent moved to another tab since the last action, whose
+    // page-change note would compare two different pages (design
+    // follow-a-new-tab, D1).
+    let switchedTab = false;
     // The step's saved entry while it still works (design
     // replay-the-actions-of-a-passing-step, D1): the source of the next
     // decision in place of the model. Dropped at the first thing that goes
@@ -588,6 +638,19 @@ async function runTest(
           const acted = agentRecord[agentRecord.length - 1];
           if (acted !== undefined) acted.result += failed;
         }
+        // A tab opened or closed since the last snapshot is followed here, and
+        // the action that caused it says so (design follow-a-new-tab, D1, D2,
+        // D4). A tab opened by a timer goes on the step's last action.
+        const followed = await followTabs();
+        if (followed.switched) switchedTab = true;
+        if (followed.notes.length > 0) {
+          const note = mask(`; ${followed.notes.join('; ')}`);
+          const acted = agentRecord[agentRecord.length - 1];
+          if (acted !== undefined && lastResult !== undefined) {
+            acted.result += note;
+            lastResult += note;
+          }
+        }
         // The boundary constrains where the page IS, not only where an action
         // asked to go (design contained-navigation, D1). Checked here, at the
         // one point the page's content crosses into a prompt, because that
@@ -607,6 +670,15 @@ async function runTest(
               'Add it to allowed_origins in .blastproof/config.yaml if the app legitimately spans hosts.',
           );
         }
+        // A blank page once the test has opened the application (design
+        // follow-a-new-tab, D4; second review): its content is whatever a
+        // script wrote into it, and the script can be a frame from outside the
+        // allowed origins, or an outside tab that sent its opener there.
+        if (!inPage(page.url())) {
+          throw new StepFailure(
+            'The page left the application: it is a blank page, which any origin can write into, so it is not read.',
+          );
+        }
         const snap = await takeSnapshot(page);
         // A replayed action is quicker than a model's, so a page that had
         // changed after it and has not yet is watched before the replay is
@@ -615,17 +687,17 @@ async function runTest(
         // to the top of the loop, so it is settled and its origin checked
         // before anything reads it: the watch itself reads no page that left
         // the application.
-        if (pageActedOn !== undefined && lastReplayed?.changed && !pageDiffers(pageActedOn, withoutRefs(mask(snap)))) {
+        if (pageActedOn !== undefined && lastReplayed?.changed && !pageDiffers(pageActedOn, withoutTabList(withoutRefs(mask(snap))))) {
           if (watchedAfter !== performed.length) {
             watchedAfter = performed.length;
             const deadline = Date.now() + renderWatchMs;
             let moved = false;
             while (!moved && Date.now() < deadline) {
               await new Promise((resolve) => setTimeout(resolve, Math.min(RENDER_POLL_MS, Math.max(0, deadline - Date.now()))));
-              if (!isOriginAllowed(page.url(), boundary)) break;
-              moved = pageDiffers(pageActedOn, withoutRefs(mask(await takeSnapshot(page))));
+              if (!inPage(page.url())) break;
+              moved = pageDiffers(pageActedOn, withoutTabList(withoutRefs(mask(await takeSnapshot(page)))));
             }
-            if (moved || !isOriginAllowed(page.url(), boundary)) continue;
+            if (moved || !inPage(page.url())) continue;
           }
           endReplay('the page did not change after an action that had changed it');
         }
@@ -641,10 +713,16 @@ async function runTest(
         // page says, so it is not a value the model may type either.
         const refs = indexRefs(maskedSnap);
         const pageSnap = withoutRefs(maskedSnap);
-        recovery.observe(pageSnap);
+        // The page alone, for every comparison with another page: a tab list
+        // that changed is no change of the page acted on (design
+        // follow-a-new-tab, D3; review). The model and the judge read it all.
+        const pageView = withoutTabList(pageSnap);
+        // The page alone, too, for the repeat rule's "the page moved" (second
+        // review): a tab that opened is no move of the page a submit was on.
+        recovery.observe(pageView);
         if (pageActedOn !== undefined) {
           const acted = performed[performed.length - 1];
-          if (acted !== undefined) acted.changed = pageDiffers(pageActedOn, pageSnap);
+          if (acted !== undefined) acted.changed = pageDiffers(pageActedOn, pageView);
           lastReplayed = undefined;
         }
         if (pageActedOn !== undefined) {
@@ -652,12 +730,15 @@ async function runTest(
           // the same note changed nothing on Haiku (design D2, measured).
           // An answer that opened the next dialog closed nothing the model can
           // see: no note, rather than "the dialog is closed" over a dialog.
-          const note = answeredDialog
-            ? dialogs.isOpen
-              ? undefined
-              : dialogAnswerNote(pageActedOn, pageSnap)
-            : pageChangeNote(pageActedOn, pageSnap);
+          const note = switchedTab
+            ? undefined
+            : answeredDialog
+              ? dialogs.isOpen
+                ? undefined
+                : dialogAnswerNote(pageActedOn, pageView)
+              : pageChangeNote(pageActedOn, pageView);
           answeredDialog = false;
+          switchedTab = false;
           const acted = agentRecord[agentRecord.length - 1];
           if (note !== undefined && acted !== undefined && lastResult !== undefined) {
             acted.result += note;
@@ -718,6 +799,27 @@ async function runTest(
         // Set when a `done` is judged as an `assert`: the record still shows a `done`.
         let judgingDone = false;
         const shown = (): AgentAction => (judgingDone ? { ...action, action: 'done' } : action);
+
+        // In another tab too (design follow-a-new-tab, D5; review): the model
+        // may switch away from a confirm and close the step on `done`.
+        // An `assert` too, which closes the step when it passes (second review).
+        const closing = action.action === 'done' || action.action === 'assert';
+        const heldElsewhere = closing && !dialogs.isOpen ? tabs.heldElsewhere() : undefined;
+        if (heldElsewhere !== undefined) {
+          lastResult =
+            `refused: ${heldElsewhere.describe()} is still open in another tab, so the step was NOT closed. Switch to ` +
+            'the tab the list marks [dialog open], and answer it as the step says.';
+          if (replayed) {
+            endReplay('its saved close came while a dialog was open in another tab');
+            lastResult = undefined;
+            continue;
+          }
+          failedAttempts++;
+          failedOnPage(lastResult);
+          emitAction(index, action, lastResult);
+          if (failedAttempts >= maxRetries) throw new StepFailure(lastResult);
+          continue;
+        }
 
         if (action.action === 'done' && dialogs.isOpen && dialogs.kind() !== 'alert') {
           // A confirm, prompt or page-leave left open would be dismissed at
@@ -790,7 +892,13 @@ async function runTest(
           // and a still page costs no model call.
           if (!recovery.acted && !lookedAgain) {
             lookedAgain = true;
-            const moved = await pageChangedWithin(page, takeSnapshot, (snap) => withoutRefs(mask(snap)), pageSnap, renderWatchMs);
+            const moved = await pageChangedWithin(
+              page,
+              checkedSnapshot,
+              (snap) => withoutTabList(withoutRefs(mask(snap))),
+              pageView,
+              renderWatchMs,
+            );
             if (moved !== undefined) {
               lastSnapshot = moved.raw;
               recovery.observe(moved.page);
@@ -838,14 +946,14 @@ async function runTest(
               // settled" and then returned straight to `nextAction` anyway, which
               // is what let the model invent an action instead of looking again.
               await settle();
-              const freshSnap = await takeSnapshot(page);
+              const freshSnap = await checkedSnapshot(page);
               lastSnapshot = freshSnap;
               const maskedFresh = withoutRefs(mask(freshSnap));
               // Every snapshot that crosses into a prompt during this step, not
               // only the ones the acting model sees: the judge's reason comes back
               // through `lastResult`, so this page has entered the step's record
               // either way (design refuse-an-invented-value, D2).
-              recovery.observe(maskedFresh);
+              recovery.observe(withoutTabList(maskedFresh));
               judgment = await brain.judge(
                 mask(step),
                 mask(expectation),
@@ -931,12 +1039,16 @@ async function runTest(
         // Whether it answers a native dialog (design answer-native-dialogs,
         // D6), which the step's rules treat apart from a page action.
         const answers = dialogs.answering(action);
+        // A click on a tab of the list switches tabs (design follow-a-new-tab,
+        // D3): it touches no page, so a dialog open on this one does not stop
+        // it, as a browser lets a tab with a dialog be left.
+        const switches = tabs.switching(action);
         // The button a press of Enter in a field activates, asked of the page
         // (design refuse-the-same-submit-twice, D2), so the press is the same
         // commit as that button's click, before and after. Not asked while a
         // dialog is open: the page answers nothing then.
         let activates: Awaited<ReturnType<typeof submitControl>>;
-        if (answers === undefined && !dialogs.isOpen) {
+        if (answers === undefined && !switches && !dialogs.isOpen) {
           const looked = await dialogs.race(submitControl(page, action, refs));
           activates = looked.opened ? undefined : looked.value;
           if (looked.opened) void looked.rest.then((control) => control?.activated());
@@ -944,10 +1056,10 @@ async function runTest(
         // Nothing behind a native dialog can be reached, by a click, a key or
         // a navigation, until it is answered (design D2).
         const refusal =
-          answers === undefined && dialogs.isOpen
+          answers === undefined && !switches && dialogs.isOpen
             ? `refused: ${dialogs.describe()} is open, and nothing on the page can be reached until it is answered, ` +
               'so nothing was done. Click the dialog button the step calls for.'
-            : recovery.refusalFor(action, activates, answers);
+            : recovery.refusalFor(action, activates, answers, switches);
         if (refusal && replayed) {
           void activates?.activated();
           endReplay(`a saved action was refused (${refusal})`);
@@ -985,6 +1097,7 @@ async function runTest(
             resolveTimeoutMs: timeoutMs,
             dialogs,
             uploads: { files: test.files ?? [], choosers },
+            tabs,
           });
           // An action that opens a native dialog returns when it opens, and
           // the rest of it settles after the answer (design
@@ -992,7 +1105,8 @@ async function runTest(
           // the click of the button it activates, which refuses a second
           // submit rather than allowing it.
           // An answer is not raced: its own dialog is open while it runs.
-          const raced = answers === undefined ? await dialogs.race(performing) : { opened: false as const, value: await performing };
+          const raced =
+            answers === undefined && !switches ? await dialogs.race(performing) : { opened: false as const, value: await performing };
           let result: string;
           let activated: typeof activates;
           if (raced.opened) {
@@ -1036,9 +1150,9 @@ async function runTest(
           // Masked at the point the record is built, not only where it is
           // rendered: the value may have been substituted from `{{env.*}}`, and
           // `select`/`navigate` embed the resolved value in their result string.
-          recovery.record(action, mask(describeAction(action)), mask(result), activated, answers);
+          recovery.record(action, mask(describeAction(action)), mask(result), activated, answers, switches);
           agentRecord.push({ action: mask(describeAction(action)), result: mask(result) });
-          pageActedOn = pageSnap;
+          pageActedOn = pageView;
           if (answers !== undefined && pageBeforeDialog !== undefined && !dialogs.isOpen) {
             pageActedOn = pageBeforeDialog;
             pageBeforeDialog = undefined;
@@ -1058,6 +1172,7 @@ async function runTest(
             ...(action.value === undefined ? {} : { value: mask(action.value) }),
             changed: false,
             ...(answeredName === undefined ? {} : { dialog: mask(answeredName) }),
+            ...(switches ? { tab: true } : {}),
           });
           if (replayed && live !== undefined) {
             lastReplayed = live.actions[replayAt];
@@ -1103,11 +1218,11 @@ async function runTest(
         const check = following!.step;
         try {
           await settle();
-          if (isOriginAllowed(page.url(), boundary)) {
+          if (inPage(page.url())) {
             const snap = await takeSnapshot(page);
             lastSnapshot = snap;
             const pageSnap = withoutRefs(mask(snap));
-            recovery.observe(pageSnap);
+            recovery.observe(withoutTabList(pageSnap));
             const judgment = await brain.judge(mask(step), mask(check), pageSnap, recovery.stepHistory(), [
               ...usedEarlier,
             ]);
@@ -1124,7 +1239,9 @@ async function runTest(
               if (failuresOnPage === 0) failedOnPage(stepFailedReason);
               stepFailedReason = undefined;
               const acted = performed[performed.length - 1];
-              if (acted !== undefined && pageActedOn !== undefined) acted.changed = pageDiffers(pageActedOn, pageSnap);
+              if (acted !== undefined && pageActedOn !== undefined) {
+                acted.changed = pageDiffers(pageActedOn, withoutTabList(pageSnap));
+              }
               closed = { by: 'judgment', claim: mask(check) };
             } else {
               emitAction(index, asked, `the check after this step does not hold either: ${judgment.reason}`);
