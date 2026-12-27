@@ -57,7 +57,9 @@ export function authFailure(log: string): string | undefined {
  * The step before `step` in the same list when the runner judges it on `step`
  * (design an-action-step-takes-the-next-check, D1), or undefined. A seeded bug
  * that check catches can fail the test there, one step early, and that is the
- * check catching it.
+ * check catching it. Since scroll-an-element-into-view, D8, a judged `done`
+ * there no longer fails the step, so it is the rarer path: the judgment
+ * before failing, or a model's own `assert`.
  */
 export function judgedBefore(test: { setup?: string[]; steps: string[] }, step: string): string | undefined {
   for (const list of [test.setup ?? [], test.steps]) {

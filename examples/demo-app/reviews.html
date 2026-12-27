@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Customer reviews — Blastproof Demo Shop</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <nav aria-label="Main">
+      <a href="index.html">Home</a>
+      <a href="cart.html">Cart</a>
+      <a href="orders.html">Orders</a>
+    </nav>
+  </header>
+  <main>
+    <h1>Customer reviews</h1>
+    <p>What people say about the Blastproof keyboard.</p>
+    <!--
+      The scroll journey (design scroll-an-element-into-view, D6): the reviews
+      load ten at a time when the end of the list comes into view, inside a box
+      that scrolls on its own, the shape of most application shells. Nothing
+      past the first ten exists until the box is scrolled.
+    -->
+    <section id="reviews-box" aria-label="Reviews" style="height: 320px; overflow: auto; border: 1px solid #ccc;">
+      <ul id="reviews"></ul>
+      <div id="reviews-end" style="height: 1px"></div>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

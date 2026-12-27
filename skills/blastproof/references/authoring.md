@@ -115,6 +115,10 @@ person sees it: `click "Connect calendar" and allow access in the window that
 opens`. A window outside `base_url` and `allowed_origins` is never read; a
 sign-in through another provider needs its origin in `allowed_origins`.
 
+Content a page adds only once it is scrolled to, the rest of a list, is reached
+by the agent scrolling to the last element shown, a check included, so a step
+says what it expects to find there and does not need to say "scroll".
+
 `routes:` compares by exact string equality — `/cart` and `/cart/` are different routes. A test declaring a route that no `routes:` mapping in `config.yaml` declares gets a warning, because it contributes nothing to `--impacted` selection.
 
 Tests live in `.blastproof/tests/*.yaml`. Only `.yaml` and `.yml` are discovered, which is why templates ship as `.yaml.example`.

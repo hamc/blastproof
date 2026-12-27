@@ -12,6 +12,7 @@ import type { SnapshotElement } from './snapshot.js';
 export interface LocatorLike {
   click(): Promise<void>;
   hover(): Promise<void>;
+  scrollIntoViewIfNeeded(): Promise<void>;
   fill(value: string): Promise<void>;
   press(key: string): Promise<void>;
   selectOption(option: { label: string }): Promise<unknown>;
@@ -429,6 +430,16 @@ async function performResolvedAction(
       const locator = await resolveTarget(page, target, ctx.resolveTimeoutMs);
       await locator.hover();
       return `ok: hovered ${describeTarget(target)}`;
+    }
+    case 'scroll': {
+      // Brings into the page what loads only once it is scrolled to (design
+      // scroll-an-element-into-view, D1). Every scrolling ancestor moves, so a
+      // box inside the page is reached where `window.scrollBy` moves nothing,
+      // measured. Always targeted (D2), and not a commit (D3).
+      const target = requireTarget(action);
+      const locator = await resolveTarget(page, target, ctx.resolveTimeoutMs);
+      await locator.scrollIntoViewIfNeeded();
+      return `ok: scrolled to ${describeTarget(target)}`;
     }
     case 'upload': {
       // The click a user makes, answered by the chooser it opens (design

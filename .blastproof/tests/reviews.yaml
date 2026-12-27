@@ -1,0 +1,10 @@
+summary: The reviews page loads its later reviews as the list is scrolled
+priority: P2
+tags: [catalog]
+routes: ["/reviews"]
+# The scroll journey (design scroll-an-element-into-view, D6). The reviews
+# load ten at a time as their box is scrolled, and Priya Raman's is in the
+# third batch, so the check needs two scrolls and nothing else.
+steps:
+  - navigate to /reviews
+  - verify the review by Priya Raman says "It survived a coffee spill."

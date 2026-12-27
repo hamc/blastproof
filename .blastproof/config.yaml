@@ -52,12 +52,13 @@ routes:
   # opener and closes itself.
   "examples/demo-app/connect.html": ["/connect"]
   "examples/demo-app/calendar-access.html": ["/connect"]
+  "examples/demo-app/reviews.html": ["/reviews"]
   # Shared across every page: app.js holds all the business logic, style.css the
   # layout, serve.mjs the routing. A change to any of them can break any journey,
   # so each maps to the whole surface rather than to one page.
-  "examples/demo-app/app.js": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns", "/connect"]
-  "examples/demo-app/style.css": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns", "/connect"]
-  "examples/demo-app/serve.mjs": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns", "/connect"]
+  "examples/demo-app/app.js": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns", "/connect", "/reviews"]
+  "examples/demo-app/style.css": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns", "/connect", "/reviews"]
+  "examples/demo-app/serve.mjs": ["/", "/login", "/cart", "/checkout", "/orders", "/account", "/support", "/notes", "/returns", "/connect", "/reviews"]
 
 # Files that cannot affect any page in the demo app.
 ignore:

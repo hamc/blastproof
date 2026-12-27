@@ -223,6 +223,7 @@ class ChooserPage implements PageLike {
         this.open();
       },
       hover: async () => {},
+      scrollIntoViewIfNeeded: async () => {},
       fill: async () => {},
       press: async () => {},
       selectOption: async () => undefined,
