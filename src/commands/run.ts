@@ -1,5 +1,18 @@
 import path from 'node:path';
-import { authenticate, AuthError, contextOptions, seedContext, type AuthSession, type BrowserLike } from '../auth.js';
+import {
+  allRecipes,
+  authenticate,
+  AuthError,
+  contextOptions,
+  recipeOf,
+  roleOf,
+  rolesNeeded,
+  seedContext,
+  unknownRole,
+  type AuthSession,
+  type BrowserLike,
+  type Role,
+} from '../auth.js';
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
 import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../diff.js';
 import { mapImpact, type ImpactResult } from '../impact.js';
@@ -172,15 +185,26 @@ export function describeRunTarget(config: BlastproofConfig): string {
 }
 
 /**
+ * Registers every credential the config's `auth` names, each role's included,
+ * selected or not: a page one role is on can show another's (design
+ * sign-in-as-a-named-role, D3).
+ */
+export function registerAuth(mask: SecretsMask, config: BlastproofConfig): void {
+  for (const recipe of allRecipes(config.auth)) {
+    for (const step of recipe.steps ?? []) mask.registerFrom(step);
+    for (const value of Object.values(recipe.headers ?? {})) mask.registerFrom(value);
+    for (const cookie of recipe.cookies ?? []) mask.registerFrom(cookie.value);
+  }
+}
+
+/**
  * Seeds one mask for the whole run (design D1): the auth credential plus every
  * placeholder any test references. A secret is dangerous for as long as it lives
  * in the session, not for the duration of the test that happened to declare it.
  */
 function buildRunMask(config: BlastproofConfig, tests: TestFile[]): SecretsMask {
   const mask = new SecretsMask();
-  for (const step of config.auth?.steps ?? []) mask.registerFrom(step);
-  for (const value of Object.values(config.auth?.headers ?? {})) mask.registerFrom(value);
-  for (const cookie of config.auth?.cookies ?? []) mask.registerFrom(cookie.value);
+  registerAuth(mask, config);
   for (const test of tests) {
     for (const step of [...(test.setup ?? []), ...test.steps]) mask.registerFrom(step);
   }
@@ -315,12 +339,17 @@ function deviceTag(test: TestFile, config: BlastproofConfig): string {
   return device ? ` [${device}]` : '';
 }
 
+/** The role a test runs as, for its header line, or nothing for the default session. */
+function roleTag(test: TestFile): string {
+  return typeof test.auth === 'string' ? ` as ${test.auth}` : '';
+}
+
 async function runOne(
   browser: import('playwright').Browser,
   test: TestFile,
   config: BlastproofConfig,
   sessionDir: string,
-  session: AuthSession | undefined,
+  sessions: ReadonlyMap<Role, AuthSession>,
   runMask: SecretsMask,
   budget: RunBudget,
   write: LineSink,
@@ -361,9 +390,11 @@ async function runOne(
   // Read before the test and written after it, one file per test, so tests
   // running at once never share a file (design D6).
   const saved = replayCwd === undefined ? undefined : await loadReplay(replayFile(replayCwd, test.path), device);
-  const context = await browser.newContext(contextOptions(test.auth ? session : undefined, device));
+  const role = roleOf(test);
+  const session = role === false ? undefined : sessions.get(role);
+  const context = await browser.newContext(contextOptions(session, device));
   try {
-    await seedContext(context, test.auth ? session : undefined);
+    await seedContext(context, session);
     const page = await context.newPage();
     page.setDefaultTimeout(config.browser.timeout_ms);
     const result = await executeTest(page as unknown as PageLike, resolved, {
@@ -387,7 +418,7 @@ async function runOne(
       const steps = stepsToSave(result.status === 'passed', saved, result.replay);
       if (steps) await saveReplay(replayFile(replayCwd, test.path), device, steps).catch(() => {});
     }
-    return device ? { ...result, device } : result;
+    return { ...result, ...(device ? { device } : {}), ...(role ? { role } : {}) };
   } finally {
     await context.close();
   }
@@ -692,7 +723,7 @@ function printDryRun(
 ): void {
   console.log(`\nDry run: ${selected.length} test(s) selected, ${describeRunTarget(config)}`);
   for (const test of selected) {
-    console.log(`  ${test.summary} [${test.priority}]${deviceTag(test, config)} (${path.relative(cwd, test.path)})`);
+    console.log(`  ${test.summary} [${test.priority}]${roleTag(test)}${deviceTag(test, config)} (${path.relative(cwd, test.path)})`);
   }
   // A ceiling, not a forecast (design D5): the arithmetic is exact (see
   // estimateMaxModelCalls for the derivation), but a real run almost always
@@ -711,18 +742,24 @@ function printDryRun(
   // a login the run no longer performs is conservative and nothing exceeds it, but
   // an overestimate that persists teaches people to discount the number, which is
   // how a ceiling stops being read at all.
-  const needsLogin = selected.some((test) => test.auth);
-  const authSteps = needsLogin ? (config.auth?.steps ?? []) : [];
-  const withAuth = authSteps.length > 0 ? [...selected, { steps: authSteps }] : selected;
-  const ceiling = estimateMaxModelCalls(
-    withAuth,
-    DEFAULT_MAX_ITERATIONS_PER_STEP,
-    config.max_retries_per_step,
-    // A judgment the first judge does not pass makes two calls (design
-    // a-decision-model-judges-first, D8).
-    config.first_judge ? 2 : 1,
-  );
-  const authNote = authSteps.length > 0 ? ', including the login journey' : '';
+  const logins = rolesNeeded(config.auth, selected)
+    .map((role) => recipeOf(config.auth, role)!)
+    .filter((recipe) => recipe.steps !== undefined);
+  // A judgment the first judge does not pass makes two calls (design
+  // a-decision-model-judges-first, D8).
+  const judgeCalls = config.first_judge ? 2 : 1;
+  // `auth.verify` is judged on the page the login ended on and again in a fresh
+  // context, each asked again on a malformed answer up to the retry budget.
+  const verifyCalls = logins.filter((recipe) => recipe.verify).length * 2 * config.max_retries_per_step * judgeCalls;
+  const ceiling =
+    estimateMaxModelCalls(
+      [...selected, ...logins.map((recipe) => ({ steps: recipe.steps! }))],
+      DEFAULT_MAX_ITERATIONS_PER_STEP,
+      config.max_retries_per_step,
+      judgeCalls,
+    ) + verifyCalls;
+  const authNote =
+    logins.length === 0 ? '' : logins.length === 1 ? ', including the login journey' : `, including ${logins.length} login journeys`;
   console.log(
     `Worst case: up to ${ceiling} model call(s) for this selection${authNote} (a maximum, not a prediction).`,
   );
@@ -818,7 +855,10 @@ export async function runCommand(options: RunOptions): Promise<number> {
   const parsed: TestFile[] = [];
   for (const file of files) {
     try {
-      parsed.push(await parseTestFile(file, options.cwd));
+      const test = await parseTestFile(file, options.cwd);
+      const refused = unknownRole(config.auth, test);
+      if (refused) throw new TestFileError(`Invalid test file ${file}:\n  - ${refused}`);
+      parsed.push(test);
     } catch (error) {
       if (error instanceof TestFileError) {
         // A broken test file is a failure, not a crash: report it and keep going.
@@ -973,7 +1013,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
     // stop during login — the budget or deadline, or a provider refusal — is a
     // different thing again (spec run-budget): the run is incomplete, not
     // misconfigured, so none of the selected tests get to run.
-    let session: AuthSession | undefined;
+    const sessions = new Map<Role, AuthSession>();
     // The login is performed only when some selected test will use the session
     // (design skip-a-login-nothing-selected-needs, D1). `config.auth` answers
     // "is a session configured for this project"; `test.auth`, thirty lines up at
@@ -987,17 +1027,27 @@ export async function runCommand(options: RunOptions): Promise<number> {
     // model calls, but `resolveSession` reads `auth.storage_state` from disk and throws
     // `AuthError` when it cannot — exit 2, before any test, over a file nothing selected
     // would have opened. Skipping only `steps` would leave that in place.
-    if (config.auth && selected.some((test) => test.auth)) {
+    //
+    // Once per role some selected test names (design sign-in-as-a-named-role, D3),
+    // one after the other, before any test: a role that cannot sign in stops the
+    // run the same way, whichever tests would have used it.
+    for (const role of rolesNeeded(config.auth, selected)) {
       try {
-        console.log('Authenticating...');
-        session = await authenticate({
-          auth: config.auth,
+        console.log(role === undefined ? 'Authenticating...' : `Authenticating as ${role}...`);
+        const session = await authenticate({
+          auth: recipeOf(config.auth, role)!,
+          role,
           cwd: options.cwd,
           environment: config.environment,
           baseUrl: config.base_url,
           allowedOrigins: config.allowed_origins,
           browser: browser as unknown as BrowserLike,
-          brain: createBrain(createModel(config.llm).model, undefined, budget, firstJudgeFor('(login)')),
+          brain: createBrain(
+            createModel(config.llm).model,
+            undefined,
+            budget,
+            firstJudgeFor(role === undefined ? '(login)' : `(login as ${role})`),
+          ),
           maxRetries: config.max_retries_per_step,
           timeoutMs: config.browser.timeout_ms,
           maxSnapshotLines: config.browser.max_snapshot_lines,
@@ -1007,11 +1057,13 @@ export async function runCommand(options: RunOptions): Promise<number> {
           onHiddenFrame,
           onHiddenDialog,
         });
+        sessions.set(role, session);
       } catch (error) {
         if (error instanceof RunStoppedError) {
           incomplete = error;
+          break;
         } else if (error instanceof AuthError) {
-          console.error(`error: ${error.message}`);
+          console.error(`error: ${role === undefined ? '' : `role "${role}": `}${error.message}`);
           // A login form in an undeclared frame is the likeliest cause of this
           // failure, so the origin is named here too (design D3).
           for (const origin of hiddenFrames) emitWarning(hiddenFrameWarning(origin), warnings);
@@ -1048,7 +1100,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
         // The header belongs to the block, not to the moment the test starts:
         // printed on start, a concurrent run would separate every header from
         // the transcript it introduces (design D2, task 3.3).
-        const header = `\n> ${test.summary} [${test.priority}]${deviceTag(test, config)} (${path.relative(options.cwd, test.path)})`;
+        const header = `\n> ${test.summary} [${test.priority}]${roleTag(test)}${deviceTag(test, config)} (${path.relative(options.cwd, test.path)})`;
         const write: LineSink = streaming ? console.log : (line) => lines.push(line);
         if (streaming) console.log(header);
         else lines.push(header);
@@ -1066,7 +1118,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
             test,
             config,
             sessionDir,
-            session,
+            sessions,
             runMask,
             budget,
             write,

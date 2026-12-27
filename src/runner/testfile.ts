@@ -18,7 +18,7 @@ const testFileSchema = z.object({
   tags: z.array(z.string()).default([]),
   setup: z.array(z.string().min(1)).optional(),
   routes: z.array(z.string()).default([]),
-  auth: z.boolean().default(true),
+  auth: z.union([z.boolean(), z.string().min(1)]).default(true),
   device: deviceSchema.optional(),
   files: z.array(z.string().min(1)).optional(),
 });
@@ -35,9 +35,10 @@ export interface TestFile {
   routes: string[];
   /**
    * Whether this test runs with the configured authenticated session (default true).
-   * A login test must set `false`, or it would start already signed in.
+   * A login test must set `false`, or it would start already signed in. A name is
+   * a role under the config's `auth.roles` (design sign-in-as-a-named-role, D2).
    */
-  auth: boolean;
+  auth: boolean | string;
   /** The device this test runs as instead of `browser.device` (spec device-emulation). */
   device?: string;
   /**

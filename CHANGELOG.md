@@ -13,6 +13,17 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
   `BLASTPROOF_ENVIRONMENT` or the Action's `environment` input. What an environment sets replaces
   the top-level setting, and an unknown name stops the run instead of testing the wrong
   application. A session kept by `auth.cache` is reused only in the environment it came from.
+- **Tests can sign in as different users** ([#12](https://github.com/hamc/blastproof/issues/12)).
+  Recipes named under `auth.roles` stand beside the default session, and a test picks one with
+  `auth: admin`, so "a member must never see the refund button" can be tested in the same run as
+  "an admin does". A run signs in once for each role its selected tests name. A test naming a role
+  the config does not define fails when it loads, and never runs as somebody else. The dogfood
+  suite gains an admin and a shopper test.
+
+### Fixed
+
+- **The dry run's worst case counts `auth.verify`.** The number is a maximum, and a login with a
+  `verify` could spend calls it did not include.
 
 ## [0.40.0] — 2026-12-26
 

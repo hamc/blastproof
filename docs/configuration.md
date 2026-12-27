@@ -668,4 +668,5 @@ covered in the README under
 
 ## `auth`
 
-Signing in once per run. See [Testing behind a login](./auth.md).
+Signing in once per run, as one user or, with `auth.roles`, as several. See
+[Testing behind a login](./auth.md).

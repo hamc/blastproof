@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { authenticate, AuthError, contextOptions, seedContext, type AuthSession, type BrowserLike } from '../auth.js';
+import { authenticate, AuthError, contextOptions, recipeOf, seedContext, type AuthSession, type BrowserLike } from '../auth.js';
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
 import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../diff.js';
 import { mapImpact } from '../impact.js';
@@ -30,6 +30,7 @@ import { SecretsMask } from '../runner/env.js';
 import {
   applyUrlOverride,
   describeRunTarget,
+  registerAuth,
   EXIT_FAILED,
   EXIT_OK,
   EXIT_USAGE,
@@ -227,9 +228,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
 
   // Same scope as `run`: the auth credential plus every placeholder in the suite.
   const mask = new SecretsMask();
-  for (const step of config.auth?.steps ?? []) mask.registerFrom(step);
-  for (const value of Object.values(config.auth?.headers ?? {})) mask.registerFrom(value);
-  for (const cookie of config.auth?.cookies ?? []) mask.registerFrom(cookie.value);
+  registerAuth(mask, config);
   for (const test of suite) {
     for (const step of [...(test.setup ?? []), ...test.steps]) mask.registerFrom(step);
   }
@@ -258,11 +257,13 @@ export async function planCommand(options: PlanOptions): Promise<number> {
     // The planner authenticates too (design D8): without a session it would snapshot
     // the login wall and draft a test for that instead of for the actual feature.
     let session: AuthSession | undefined;
-    if (config.auth) {
+    // The default session: a route has no role to say which other it needs.
+    const recipe = recipeOf(config.auth, undefined);
+    if (recipe) {
       try {
         console.log('Authenticating...');
         session = await authenticate({
-          auth: config.auth,
+          auth: recipe,
           cwd: options.cwd,
           environment: config.environment,
           baseUrl: config.base_url,

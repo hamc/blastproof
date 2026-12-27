@@ -107,3 +107,12 @@ auth:
     - fill the password field with demo123
     - submit the login form
   verify: the page shows a welcome heading for the signed-in user
+  # The store's own account, for the tests that declare `auth: admin`.
+  roles:
+    admin:
+      steps:
+        - navigate to /login
+        - fill the email field with admin@blastproof.dev
+        - fill the password field with admin123
+        - submit the login form
+      verify: the page welcomes admin@blastproof.dev

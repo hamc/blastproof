@@ -704,6 +704,37 @@ describe('authenticate: a cached session belongs to its environment', () => {
   });
 });
 
+describe('authenticate: cached sessions of several roles', () => {
+  const cached = { steps: ['sign in'], cache: true };
+  const signIn = async (extra: object) => {
+    const { browser, contexts } = fakeBrowser();
+    const session = await authenticate({ ...options(cached, stubBrain(), browser), ...extra });
+    return { session, logins: contexts.length };
+  };
+  const cacheFile = async () => JSON.parse(await readFile(path.join(dir, AUTH_STATE_RELATIVE_PATH), 'utf8'));
+
+  it('keeps one session per role in the one ignored file, and never gives one role another', async () => {
+    expect((await signIn({ role: 'admin' })).logins).toBe(1);
+    // Nothing of the admin's is the default's, or support's.
+    expect((await signIn({})).logins).toBe(1);
+    expect((await signIn({ role: 'support' })).logins).toBe(1);
+    expect(await cacheFile()).toEqual({ ...CAPTURED, roles: { admin: CAPTURED, support: CAPTURED } });
+
+    for (const extra of [{}, { role: 'admin' }, { role: 'support' }]) {
+      const again = await signIn(extra);
+      expect(again.logins).toBe(0);
+      expect(again.session.storageState).toEqual(CAPTURED);
+    }
+  });
+
+  it('drops every role when the environment changes', async () => {
+    await signIn({ role: 'admin' });
+    await signIn({ role: 'support', environment: 'staging' });
+    expect(await cacheFile()).toEqual({ environment: 'staging', roles: { support: CAPTURED } });
+    expect((await signIn({ role: 'admin', environment: 'staging' })).logins).toBe(1);
+  });
+});
+
 describe('contextOptions', () => {
   it('is empty without a session', () => {
     expect(contextOptions(undefined)).toEqual({});

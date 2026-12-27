@@ -347,3 +347,84 @@ describe('runCommand authentication is not incurred by a selection that opted ou
     expect(out()).not.toContain('NOT RUN');
   });
 });
+
+describe('runCommand signs in as each role the selection names (sign-in-as-a-named-role)', () => {
+  const ROLES_CONFIG = `base_url: http://localhost:4173
+llm:
+  api_key_env: BLASTPROOF_AUTH_TEST_KEY
+auth:
+  steps: [sign in as a shopper]
+  roles:
+    admin:
+      headers: { X-Role: admin }
+    support:
+      steps: [sign in as support]
+      verify: the support desk is shown
+`;
+  const as = (role: string): string => `summary: As ${role}\nauth: ${role}\nsteps:\n  - look around\n`;
+
+  async function write(tests: Record<string, string>, config = ROLES_CONFIG): Promise<void> {
+    await writeProject(tests);
+    await writeFile(path.join(dir, '.blastproof', 'config.yaml'), config);
+  }
+  const logins = (): string[] =>
+    executeTestMock.mock.calls
+      .map((call) => call[1] as { path: string; steps: string[] })
+      .filter((test) => test.path === '<auth>')
+      .map((test) => test.steps[0]!);
+
+  it('gives each test its own role, and signs in once per role', async () => {
+    createBrainMock.mockReturnValue({ nextAction: vi.fn(), judge: vi.fn().mockResolvedValue({ pass: true, reason: '' }) });
+    await write({ 'a.yaml': as('admin'), 'b.yaml': as('admin'), 'c.yaml': AUTHED, 'd.yaml': PUBLIC });
+
+    expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
+
+    expect(logins()).toEqual(['sign in as a shopper']); // admin is static, support is not needed
+    expect(contextOptionsSeen.slice(1)).toEqual([
+      { extraHTTPHeaders: { 'X-Role': 'admin' } },
+      { extraHTTPHeaders: { 'X-Role': 'admin' } },
+      { storageState: CAPTURED },
+      {},
+    ]);
+    expect(out()).toContain('Authenticating as admin...');
+    expect(out()).not.toContain('as support');
+    expect(out()).toContain('> As admin [P1] as admin (');
+  });
+
+  it('does not sign in the default session when only a role is asked for', async () => {
+    await write({ 'a.yaml': as('admin') });
+    expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
+    expect(logins()).toEqual([]);
+    expect(contextOptionsSeen).toEqual([{ extraHTTPHeaders: { 'X-Role': 'admin' } }]);
+  });
+
+  it('fails a test naming a role the config lacks, before anything runs as someone else', async () => {
+    await write({ 'a.yaml': as('admn') });
+    expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_FAILED);
+    expect(contextOptionsSeen).toEqual([]);
+    expect(out() + errOut()).toContain('names the role "admn", and the config\'s auth.roles defines: admin, support');
+  });
+
+  it('names the role whose sign-in failed, and runs no test', async () => {
+    await write({ 'a.yaml': as('support') });
+    executeTestMock.mockResolvedValue({ status: 'failed', failedStep: 'sign in as support', reason: 'rejected', steps: [] });
+    expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_USAGE);
+    expect(errOut()).toContain('role "support": Authentication failed');
+  });
+
+  it('with roles only, runs a test that names none signed out', async () => {
+    await write(
+      { 'a.yaml': AUTHED },
+      'base_url: http://localhost:4173\nllm:\n  api_key_env: BLASTPROOF_AUTH_TEST_KEY\nauth:\n  roles:\n    admin:\n      headers: { X-Role: admin }\n',
+    );
+    expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
+    expect(contextOptionsSeen).toEqual([{}]);
+  });
+
+  it('counts each needed login and its verify in the dry run ceiling', async () => {
+    await write({ 'a.yaml': as('support') });
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true })).toBe(EXIT_OK);
+    // Two one-step lists at 21, plus verify judged twice, 3 attempts each.
+    expect(out()).toContain('up to 48 model call(s) for this selection, including the login journey');
+  });
+});

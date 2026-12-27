@@ -698,3 +698,28 @@ environments:
     ).toEqual(['environments.staging.replay', 'environments.staging.auth.stesp']);
   });
 });
+
+describe('auth.roles (sign-in-as-a-named-role)', () => {
+  const load = async (auth: string) => {
+    await writeConfig(`base_url: http://localhost:4173\nauth:\n${auth}`);
+    return loadConfig(dir, {});
+  };
+
+  it('accepts roles beside the default session, or alone', async () => {
+    const both = await load('  steps: [sign in]\n  roles:\n    admin: { storage_state: a.json }\n');
+    expect(both.auth?.roles?.admin).toEqual({ storage_state: 'a.json', cache: false });
+    expect((await load('  roles:\n    admin: { storage_state: a.json }\n')).auth?.steps).toBeUndefined();
+  });
+
+  it('holds each role to one strategy, and an empty roles map to none', async () => {
+    await expect(load('  roles:\n    admin: { verify: signed in }\n')).rejects.toThrow(/auth\.roles\.admin.*one auth strategy/);
+    await expect(load('  roles:\n    admin: { steps: [a], storage_state: b }\n')).rejects.toThrow(/found steps and storage_state/);
+    await expect(load('  roles: {}\n')).rejects.toThrow(/one auth strategy/);
+  });
+
+  it('names an unknown key inside a role', () => {
+    expect(
+      findUnknownConfigKeys({ base_url: 'x', auth: { roles: { admin: { stesp: [] } } } }),
+    ).toEqual(['auth.roles.admin.stesp']);
+  });
+});
