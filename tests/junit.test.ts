@@ -293,3 +293,9 @@ describe('replay counts (replay-the-actions-of-a-passing-step)', () => {
     for (const name of ['replayed_steps', 'model_steps', 'healed_steps']) expect(xml).not.toContain(`"${name}"`);
   });
 });
+
+describe('escapeXml', () => {
+  it('replaces the control characters XML cannot hold, and keeps tabs and newlines', () => {
+    expect(escapeXml('a\u001b[2K\tb\n<c>')).toBe('a\uFFFD[2K\tb\n&lt;c&gt;');
+  });
+});

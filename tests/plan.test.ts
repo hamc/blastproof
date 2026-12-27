@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -604,5 +605,22 @@ steps:
     } finally {
       delete process.env.BLASTPROOF_T_SET;
     }
+  });
+});
+
+describe('planCommand follows the imports (follow-the-imports-to-the-routes)', () => {
+  it('drafts for a page a shared module is imported by, from the module that changed', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    await mkdir(path.join(dir, 'src', 'settings'), { recursive: true });
+    await writeFile(path.join(dir, 'src', 'settings', 'flags.ts'), "import '../shared';\n");
+    await writeFile(path.join(dir, 'src', 'shared.ts'), 'export {};\n');
+    execFileSync('git', ['init', '-q'], { cwd: dir });
+    getChangedFilesMock.mockResolvedValue(['src/shared.ts']);
+
+    expect(await planCommand({ cwd: dir })).toBe(EXIT_OK);
+
+    const { route, changedFiles } = generateForRouteMock.mock.calls[0]![1] as { route: string; changedFiles: string[] };
+    expect(route).toBe('/settings');
+    expect(changedFiles).toEqual(['src/shared.ts']);
   });
 });
