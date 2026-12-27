@@ -3,6 +3,7 @@ import { authenticate, AuthError, contextOptions, recipeOf, seedContext, type Au
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
 import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../diff.js';
 import { importsFor, mapImpact } from '../impact.js';
+import { jsonTarget, refuse, type RunRecord } from '../report/json.js';
 import { printUncommitted } from '../report/uncommitted.js';
 import { createBrain, createPlanner } from '../llm/brain.js';
 import { createModel, LlmHeaderError, MissingApiKeyError } from '../llm/provider.js';
@@ -62,6 +63,9 @@ export interface PlanOptions extends BudgetFlags {
    * share one allowance. When absent, resolved here from `flag > env > file`.
    */
   budget?: RunBudget;
+  /** With `test --json`: the report's option, and the record this phase adds its errors to. */
+  json?: string | boolean;
+  record?: RunRecord;
 }
 
 /** Prints login-journey progress, so a failing authentication is not a black box. */
@@ -117,7 +121,7 @@ async function resolveTargets(
 
   const base = options.base ?? 'main';
   const changedFiles = await getChangedFiles(base, options.cwd);
-  const uncommitted = uncommittedPaths(await getUncommittedFiles(options.cwd));
+  const uncommitted = uncommittedPaths(await getUncommittedFiles(options.cwd, jsonTarget(options)));
   const graph = await importsFor([...changedFiles, ...uncommitted], config, options.cwd);
   const impact = mapImpact(changedFiles, config.routes ?? {}, config.ignore ?? [], graph);
 
@@ -161,7 +165,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
     );
   } catch (error) {
     if (error instanceof ConfigError) {
-      console.error(`error: ${error.message}`);
+      refuse(options.record, error.message);
       return EXIT_USAGE;
     }
     throw error;
@@ -175,7 +179,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
     ({ work, alreadyCovered } = await resolveTargets(options, config, suite));
   } catch (error) {
     if (error instanceof DiffError) {
-      console.error(`error: ${error.message}`);
+      refuse(options.record, error.message);
       return EXIT_USAGE;
     }
     throw error;
@@ -212,7 +216,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
     createModel(config.llm);
   } catch (error) {
     if (error instanceof MissingApiKeyError || error instanceof LlmHeaderError) {
-      console.error(`error: ${error.message}`);
+      refuse(options.record, error.message);
       return EXIT_USAGE;
     }
     throw error;
@@ -251,6 +255,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
   const preflight = await runPreflight({ browser: true, model: true, baseUrl: true }, config);
   if (!preflight.ok) {
     printPreflightFailures(preflight.failures);
+    options.record?.errors.push(...preflight.failures);
     return EXIT_USAGE;
   }
   const browser = preflight.browser!;
@@ -286,7 +291,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
         if (error instanceof RunStoppedError) {
           incomplete = error;
         } else if (error instanceof AuthError) {
-          console.error(`error: ${error.message}`);
+          refuse(options.record, error.message);
           // A login form in an undeclared frame is the likeliest cause of this
           // failure, so the origin is named here too (design D3).
           for (const origin of hiddenFrames) emitWarning(hiddenFrameWarning(origin));
@@ -405,6 +410,9 @@ export async function planCommand(options: PlanOptions): Promise<number> {
   // single allowance once, after both phases.
   if (options.budget === undefined) console.log(formatSpendLine(budget.spend()));
   console.log('---------------------------------------------------------------');
+
+  options.record?.errors.push(...failed.map(({ route, reason }) => `no draft for ${route}: ${reason}`));
+  if (incomplete && options.record) options.record.incomplete ??= incomplete.message;
 
   return incomplete || failed.length > 0 ? EXIT_FAILED : EXIT_OK;
 }

@@ -147,10 +147,10 @@ Wiring this into a pipeline, with the gating patterns worth knowing: [Running in
 
 The example is shortened: a test also has its steps, and the failed step has the agent's actions with their results.
 
-- `outcome` is the exit code in a word: `passed`, `failed`, `incomplete` (a budget or the model provider stopped the run) or `error` (exit 2, with the reason in `errors`). With `--min-score` a run can pass with a failed test in it.
-- The file is written as `unfinished` when the run starts and again when it ends, so it never holds an earlier run's results. A flag the CLI does not know ends the command before that.
+- `outcome` is the exit code in a word: `passed`, `failed`, `incomplete` (a budget or the model provider stopped the run) or `error` (exit 2, with the reason in `errors`). With `--min-score` a run can pass with a failed test in it, and a run that selected no test passes with `tests` empty.
+- The file is written as `unfinished` when the run starts and again when it ends, so it does not hold an earlier run's results. A flag the CLI rejects ends the command before that, and leaves the file as it was.
 - With `--dry-run` it has `selected` and `maxModelCalls`, and needs no key and no browser.
-- `test --json` describes the tests it ran, not the drafts it wrote.
+- `test --json` has the outcome of the whole command, a draft that failed included, and the tests it ran. The drafts themselves are not in it.
 - A field that does not apply is absent. New fields can appear; `version` goes up when an existing one changes meaning or goes away.
 - Secrets are masked as in the other reports. Screenshots cannot be: `screenshotMayShowSecrets` is there when the run held an `{{env.*}}` value.
 

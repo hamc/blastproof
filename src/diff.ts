@@ -1,3 +1,5 @@
+import { realpath } from 'node:fs/promises';
+import path from 'node:path';
 import { simpleGit } from 'simple-git';
 
 export class DiffError extends Error {
@@ -73,10 +75,13 @@ export async function getChangedFiles(
  * a warning must never end a run. `--fail-on-unmapped` reads it as a block,
  * because a list it could not read cannot back its claim that nothing is
  * unclassified (fail-on-unmapped-sees-the-working-tree D3).
+ *
+ * `except`, an absolute path, is left out: the report this run is writing.
  */
-export async function getUncommittedFiles(cwd: string = process.cwd()): Promise<UncommittedFiles> {
+export async function getUncommittedFiles(cwd: string = process.cwd(), except?: string): Promise<UncommittedFiles> {
   try {
     const status = await simpleGit(cwd).status();
+    const own = except === undefined ? undefined : await repositoryPath(cwd, except);
     const paths = new Set<string>();
     for (const file of status.files) {
       paths.add(printable(file.path.replace(/\\/g, '/')));
@@ -84,11 +89,19 @@ export async function getUncommittedFiles(cwd: string = process.cwd()): Promise<
       const from = (file as { from?: string }).from;
       if (from) paths.add(printable(from.replace(/\\/g, '/')));
     }
+    if (own !== undefined) paths.delete(own);
     return [...paths].sort();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { unreadable: message.split(/\r?\n/).find((line) => line.trim() !== '')?.trim() ?? 'git status failed' };
   }
+}
+
+/** `file` as `git status` names it: from the repository's root, wherever in it the project is, with links resolved. */
+async function repositoryPath(cwd: string, file: string): Promise<string> {
+  const root = await realpath((await simpleGit(cwd).revparse(['--show-toplevel'])).trim());
+  const real = path.join(await realpath(path.dirname(file)), path.basename(file));
+  return printable(path.relative(root, real).split(path.sep).join('/'));
 }
 
 /** The working tree's changed paths, or why they could not be read. */

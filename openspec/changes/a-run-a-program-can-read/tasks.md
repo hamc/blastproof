@@ -8,7 +8,7 @@
 ## 2. The commands
 
 - [x] 2.1 `run --json`: unfinished first, then every way out; its own file is no uncommitted file (design D2)
-- [x] 2.2 `test --json`, its own config error included
+- [x] 2.2 `test --json`, with the outcome of the whole command
 - [x] 2.3 Tests for each outcome, and a live run on the demo app
 
 ## 3. Documentation and wrap-up

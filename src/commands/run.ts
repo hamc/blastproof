@@ -29,7 +29,7 @@ import { printPreflightFailures, runPreflight } from '../preflight.js';
 import { renderHtml, writeHtml } from '../report/html.js';
 import { loadReplay, replayFile, replaySummary, saveReplay, stepsToSave } from '../runner/replay.js';
 import { renderJUnit, writeJUnit, type SkippedCase } from '../report/junit.js';
-import { jsonTarget, newRecord, renderJson, writeJson, type RunRecord } from '../report/json.js';
+import { jsonTarget, newRecord, refuse, reported, type RunRecord } from '../report/json.js';
 import { printUncommitted, unclassifiedUncommitted } from '../report/uncommitted.js';
 import { recoveredLines } from '../report/recovered.js';
 import { emitWarning, hiddenDialogWarning, hiddenFrameWarning, type RunWarning } from '../report/warnings.js';
@@ -809,35 +809,13 @@ function printDryRun(
 }
 
 /**
- * `blastproof run`, and its JSON report when one was asked for (design
- * a-run-a-program-can-read, D2). The report is written before anything else,
- * as unfinished, and again however the run ends: a reader must never take the
- * last run's results for this one's, and a path that cannot be written is
- * better known before the model is paid.
+ * `blastproof run`. A composing caller (`test`) hands in its own record and
+ * writes the report itself, since this is then one phase of the command.
  */
-export async function runCommand(options: RunOptions): Promise<number> {
-  const record = newRecord(options);
-  if (!options.json) return runTests(options, record);
-  const target = jsonTarget(options.json, options.cwd);
-  const write = (exitCode?: number): Promise<void> => writeJson(target, renderJson(record, exitCode, options.cwd));
-  await write();
-  let exitCode: number;
-  try {
-    exitCode = await runTests(options, record);
-  } catch (error) {
-    record.errors.push(error instanceof Error ? error.message : String(error));
-    await write(EXIT_USAGE);
-    throw error;
-  }
-  await write(exitCode);
-  console.log(`JSON report: ${path.relative(options.cwd, target)}`);
-  return exitCode;
-}
-
-/** Prints an error that ends the run, and keeps it for the report. */
-function refuse(record: RunRecord, message: string): void {
-  console.error(`error: ${message}`);
-  record.errors.push(message);
+export async function runCommand(options: RunOptions, record?: RunRecord): Promise<number> {
+  if (record) return runTests(options, record);
+  const own = newRecord(options);
+  return reported(options, own, () => runTests(options, own));
 }
 
 /**
@@ -895,10 +873,7 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
       }
       throw error;
     }
-    const tree = await getUncommittedFiles(options.cwd);
-    // Its own report, written a moment ago, is no part of the change.
-    const report = options.json ? path.relative(options.cwd, jsonTarget(options.json, options.cwd)).split(path.sep).join('/') : undefined;
-    const uncommitted = Array.isArray(tree) ? tree.filter((file) => file !== report) : tree;
+    const uncommitted = await getUncommittedFiles(options.cwd, jsonTarget(options));
     const graph = await importsFor([...changedFiles, ...uncommittedPaths(uncommitted)], config, options.cwd);
     impact = mapImpact(changedFiles, config.routes ?? {}, config.ignore ?? [], graph);
 
@@ -914,6 +889,16 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
       reaches: new Map(impact.importedFrom.map(({ file, through }) => [file, through.flatMap(({ routes }) => routes).sort()])),
       uncommitted: unclassifiedUncommitted(uncommittedPaths(uncommitted), changedFiles, config),
       ...(Array.isArray(uncommitted) ? {} : { unreadable: uncommitted.unreadable }),
+    };
+    // Now, not once the tests are selected: a gate can end the run before.
+    record.impact = {
+      base,
+      changedFiles,
+      ignoredFiles: impact.ignoredFiles,
+      unclassifiedFiles: impact.unmappedFiles,
+      uncommittedUnclassifiedFiles: unclassified.uncommitted,
+      importedFrom: impact.importedFrom,
+      routes: impact.affectedRoutes.map((route) => ({ route })),
     };
   }
 
@@ -995,15 +980,7 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
   if (impact) {
     printImpactReport(impact, selection, changedFiles.length, base, options.cwd);
     record.skipped = selection.unroutedSkipped;
-    record.impact = {
-      base,
-      changedFiles,
-      ignoredFiles: impact.ignoredFiles,
-      unclassifiedFiles: impact.unmappedFiles,
-      uncommittedUnclassifiedFiles: unclassified?.uncommitted ?? [],
-      importedFrom: impact.importedFrom,
-      routes: impact.affectedRoutes.map((route) => ({ route, covered: !selection.uncoveredRoutes.includes(route) })),
-    };
+    record.impact!.routes = impact.affectedRoutes.map((route) => ({ route, covered: !selection.uncoveredRoutes.includes(route) }));
   }
 
   // Legitimate with roles alone, and what a mistyped `steps:` looks like too: a

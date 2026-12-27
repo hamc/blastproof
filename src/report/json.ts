@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ImportedFile } from '../impact.js';
 import type { BudgetSpend } from '../runner/budget.js';
@@ -28,7 +28,8 @@ export interface ImpactRecord {
   /** In the working tree and not in the diff, matched by no glob. */
   uncommittedUnclassifiedFiles: string[];
   importedFrom: ImportedFile[];
-  routes: { route: string; covered: boolean }[];
+  /** `covered` is not known in a run refused before its tests were selected. */
+  routes: { route: string; covered?: boolean }[];
 }
 
 /** What a run has to say, filled in as it goes. */
@@ -112,10 +113,10 @@ export function renderJson(record: RunRecord, exitCode: number | undefined, cwd:
       mappingLeavesOut: impact.importedFrom
         .filter((entry) => entry.declared !== undefined)
         .map((entry) => ({ file: entry.file, mappedTo: entry.declared, reaches: imported(entry) })),
-      routes: impact.routes,
+      routes: impact.routes.map(({ route, covered }) => ({ route, covered })),
       testsWithoutRoutes: record.skipped.map((test) => ({ file: relative(test.path), summary: test.summary })),
     },
-    selected: record.selected?.map((test) => ({ ...test, file: relative(test.file) })),
+    selected: record.selected?.map(({ file, summary, priority, tags }) => ({ file: relative(file), summary, priority, tags })),
     tests: record.results.map((result) => ({
       file: relative(result.file),
       summary: result.summary,
@@ -137,9 +138,9 @@ export function renderJson(record: RunRecord, exitCode: number | undefined, cwd:
         status,
         durationMs,
         reason,
-        recovered,
+        recovered: recovered && { attempts: recovered.attempts, first: recovered.first },
         decidedBy,
-        actions,
+        actions: actions?.map(({ action, expectation, result: said }) => ({ action, expectation, result: said })),
       })),
     })),
     warnings: record.warnings.map(({ kind, title, lines }) => ({ kind, title, lines })),
@@ -147,18 +148,62 @@ export function renderJson(record: RunRecord, exitCode: number | undefined, cwd:
   return `${JSON.stringify(document, null, 2)}\n`;
 }
 
-export function jsonTarget(option: string | true, cwd: string): string {
-  return path.resolve(cwd, option === true ? JSON_REPORT : option);
+/** Where the report goes, or `undefined` when none was asked for. An empty path, an unset variable in a script, is the default. */
+export function jsonTarget(options: { cwd: string; json?: string | boolean }): string | undefined {
+  if (options.json === undefined || options.json === false) return undefined;
+  return path.resolve(options.cwd, options.json === true || options.json === '' ? JSON_REPORT : options.json);
 }
 
-/** Writes the report, creating missing parent directories. */
-export async function writeJson(file: string, json: string): Promise<void> {
+/** Written beside its place and moved into it, so a reader never meets half of it. */
+async function writeJson(file: string, json: string): Promise<void> {
+  const partial = `${file}.${process.pid}.tmp`;
   try {
     await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, json, 'utf8');
+    await writeFile(partial, json, 'utf8');
+    await rename(partial, file);
   } catch (error) {
+    await rm(partial, { force: true }).catch(() => undefined);
     throw new ReportError(
       `Cannot write JSON report to ${file}: ${fsReason(error)}. Check that the path is writable and is not a directory.`,
     );
   }
+}
+
+/**
+ * Runs `command` with its report written before anything else, as unfinished,
+ * and again however it ends (design a-run-a-program-can-read, D2): a reader must
+ * never take an earlier run's results for this one's, and a path that cannot be
+ * written is better known before the model is paid. For the command the user
+ * ran, and not a phase of it: only that one knows the exit code.
+ */
+export async function reported(
+  options: { cwd: string; json?: string | boolean },
+  record: RunRecord,
+  command: () => Promise<number>,
+): Promise<number> {
+  const target = jsonTarget(options);
+  if (target === undefined) return command();
+  const write = (exitCode?: number): Promise<void> => writeJson(target, renderJson(record, exitCode, options.cwd));
+  const finish = async (exitCode: number): Promise<void> => {
+    await write(exitCode);
+    console.log(`JSON report: ${path.relative(options.cwd, target)}`);
+  };
+  await write();
+  let exitCode: number;
+  try {
+    exitCode = await command();
+  } catch (error) {
+    // The CLI prints it and exits 2.
+    record.errors.push(error instanceof Error ? error.message : String(error));
+    await finish(2);
+    throw error;
+  }
+  await finish(exitCode);
+  return exitCode;
+}
+
+/** Prints an error that ends the run, and keeps it for the report when there is one. */
+export function refuse(record: RunRecord | undefined, message: string): void {
+  console.error(`error: ${message}`);
+  record?.errors.push(message);
 }

@@ -1,10 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DiffError } from '../src/diff.js';
 
-const mocks = vi.hoisted(() => ({ launch: vi.fn(), changed: vi.fn(), uncommitted: vi.fn(), execute: vi.fn() }));
+const mocks = vi.hoisted(() => ({ launch: vi.fn(), changed: vi.fn(), uncommitted: vi.fn(), execute: vi.fn(), draft: vi.fn() }));
 
 vi.mock('playwright', () => ({ chromium: { launch: mocks.launch } }));
 vi.mock('../src/diff.js', async (importOriginal) => ({
@@ -15,6 +16,10 @@ vi.mock('../src/diff.js', async (importOriginal) => ({
 vi.mock('../src/runner/executor.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/runner/executor.js')>()),
   executeTest: mocks.execute,
+}));
+vi.mock('../src/planner.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../src/planner.js')>()),
+  generateForRoute: mocks.draft,
 }));
 
 import { EXIT_FAILED, EXIT_OK, EXIT_USAGE, runCommand, type RunOptions } from '../src/commands/run.js';
@@ -191,6 +196,41 @@ describe('run --json', () => {
     expect(mocks.launch).not.toHaveBeenCalled();
   });
 
+  it.each([true, 'out.json', 'new/out.json'])('is no uncommitted file, in a project below the root: --json %s', async (json) => {
+    const { getUncommittedFiles } = await vi.importActual<typeof import('../src/diff.js')>('../src/diff.js');
+    mocks.uncommitted.mockImplementation(getUncommittedFiles);
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: dir });
+    const cwd = path.join(dir, 'app');
+    await write({ 'app/.blastproof/config.yaml': CONFIG, 'app/.blastproof/tests/cart.yaml': CART });
+    git('init', '-q');
+    git('add', '-A');
+    git('commit', '-qm', 'one');
+    const gate = { cwd, json, impacted: true, dryRun: true, failOnUnmapped: true };
+    expect(await run(gate)).toBe(EXIT_OK);
+    expect(await run(gate)).toBe(EXIT_OK);
+    // The same name at the repository's root is somebody's change.
+    await write({ 'out.json': '{}' });
+    expect(await run(gate)).toBe(EXIT_FAILED);
+  });
+
+  it('says that the working tree could not be read', async () => {
+    mocks.uncommitted.mockResolvedValue({ unreadable: 'index locked' });
+    expect(await run({ impacted: true, dryRun: true, failOnUnmapped: true })).toBe(EXIT_FAILED);
+    expect((await read()).errors).toEqual([expect.stringContaining('index locked')]);
+  });
+
+  it('has the impact of a run its authoring gate refused', async () => {
+    await write({ '.blastproof/tests/cart.yaml': CART.replace('verify the total', 'fill in the email field') });
+    mocks.changed.mockResolvedValue(['src/cart/a.ts']);
+    expect(await run({ impacted: true, dryRun: true, failOnAuthoring: true })).toBe(EXIT_FAILED);
+    expect((await read()).impact).toMatchObject({ changedFiles: ['src/cart/a.ts'], routes: [{ route: '/cart' }] });
+  });
+
+  it('takes an empty path for the default', async () => {
+    await run({ json: '' });
+    expect(await read()).toMatchObject({ outcome: 'passed' });
+  });
+
   it('has the impact and the selection of a dry run, with no key', async () => {
     vi.stubEnv('BLASTPROOF_JSON_KEY', '');
     await write({
@@ -199,8 +239,7 @@ describe('run --json', () => {
       '.blastproof/tests/old.yaml': 'summary: Old\nsteps:\n  - verify it\n',
     });
     mocks.changed.mockResolvedValue(['docs/a.md', 'src/lib/money.ts', 'src/orders/x.ts']);
-    mocks.uncommitted.mockResolvedValue(['new.ts', 'out.json']);
-    const { execFileSync } = await import('node:child_process');
+    mocks.uncommitted.mockResolvedValue(['new.ts']);
     execFileSync('git', ['init', '-q'], { cwd: dir });
     expect(await run({ impacted: true, dryRun: true, failOnUnmapped: true, json: 'out.json' })).toBe(EXIT_FAILED);
     const report = await read('out.json');
@@ -250,6 +289,42 @@ describe('test --json', () => {
     expect(await read()).toMatchObject({ outcome: 'passed', tests: [{ summary: 'Cart' }] });
   });
 
+  it('has the outcome of the command, drafts included', async () => {
+    vi.stubEnv('BLASTPROOF_JSON_KEY', '');
+    mocks.changed.mockResolvedValue(['src/orders/a.ts']);
+    expect(await testCommand({ cwd: dir, json: true })).toBe(EXIT_USAGE);
+    expect(await read()).toMatchObject({
+      outcome: 'error',
+      exitCode: 2,
+      errors: [expect.stringContaining('BLASTPROOF_JSON_KEY')],
+      spend: { modelCalls: 0 },
+    });
+  });
+
+  it('names the draft that failed, and is unfinished until then', async () => {
+    mocks.changed.mockResolvedValue(['src/cart/a.ts', 'src/orders/a.ts']);
+    let during: unknown;
+    mocks.draft.mockImplementation(async () => {
+      during = await read();
+      throw new Error('no page there');
+    });
+    expect(await testCommand({ cwd: dir, json: true })).toBe(EXIT_FAILED);
+    expect(during).toMatchObject({ outcome: 'unfinished' });
+    expect(await read()).toMatchObject({
+      outcome: 'failed',
+      errors: ['no draft for /orders: no page there'],
+      tests: [{ status: 'passed' }],
+    });
+  });
+
+  it('is incomplete when the budget ran out on a draft', async () => {
+    mocks.changed.mockResolvedValue(['src/orders/a.ts']);
+    const stop = new BudgetExhaustedError('calls', 1, 1);
+    mocks.draft.mockRejectedValue(stop);
+    expect(await testCommand({ cwd: dir, json: true })).toBe(EXIT_FAILED);
+    expect(await read()).toMatchObject({ outcome: 'incomplete', incomplete: stop.message });
+  });
+
   it('says why it was refused before anything ran', async () => {
     await write({ '.blastproof/config.yaml': 'base_url: 3\n', [JSON_REPORT]: '{"outcome":"passed"}' });
     expect(await testCommand({ cwd: dir, json: true })).toBe(EXIT_USAGE);
@@ -274,7 +349,7 @@ describe('what the agent did in a failed step', () => {
         nextAction: async (input) =>
           input.step === 'verify two' && input.lastResult === undefined
             ? { action: 'navigate', value: 'hunter2', reasoning: 'x' }
-            : { action: 'assert', expectation: 'hunter2 shows', reasoning: 'x' },
+            : { action: 'assert', target: { role: 'heading', name: 'hunter2' }, expectation: 'hunter2 shows', reasoning: 'x' },
         judge: async (step) => ({ pass: step === 'verify one', reason: 'hunter2' }) as never,
       },
       sessionDir: path.join(dir, 's'),
@@ -286,9 +361,9 @@ describe('what the agent did in a failed step', () => {
     });
     const [one, two] = result.steps;
     expect(one).not.toHaveProperty('actions');
-    expect(two!.actions!.map(({ action }) => action)).toEqual(['navigate [[redacted X]]', 'assert', 'assert']);
+    expect(two!.actions!.map(({ action }) => action)).toEqual(['navigate [[redacted X]]', ...Array(2).fill('assert heading "[redacted X]"')]);
     expect(two!.actions![1]).toEqual({
-      action: 'assert',
+      action: 'assert heading "[redacted X]"',
       expectation: '[redacted X] shows',
       result: expect.stringContaining('[redacted X]'),
     });
