@@ -89,6 +89,8 @@ export interface RunOptions extends TestFilters, BudgetFlags {
   base?: string;
   /** Overrides config base_url for this run only; the config file is never mutated. */
   url?: string;
+  /** Runs in this named environment of the config (`--environment`). */
+  environment?: string;
   /** Print the selection plan and exit without launching a browser or calling the LLM. */
   dryRun?: boolean;
   /**
@@ -161,6 +163,12 @@ export function applyUrlOverride(
     );
   }
   return { ...config, base_url: url };
+}
+
+/** What the run is pointed at, for its first line: a run in the wrong environment must be visible there. */
+export function describeRunTarget(config: BlastproofConfig): string {
+  const where = config.environment !== undefined ? `environment=${config.environment}, ` : '';
+  return `${where}base_url=${config.base_url}`;
 }
 
 /**
@@ -682,7 +690,7 @@ function printDryRun(
   config: BlastproofConfig,
   cwd: string,
 ): void {
-  console.log(`\nDry run: ${selected.length} test(s) selected, base_url=${config.base_url}`);
+  console.log(`\nDry run: ${selected.length} test(s) selected, ${describeRunTarget(config)}`);
   for (const test of selected) {
     console.log(`  ${test.summary} [${test.priority}]${deviceTag(test, config)} (${path.relative(cwd, test.path)})`);
   }
@@ -729,7 +737,10 @@ function printDryRun(
 export async function runCommand(options: RunOptions): Promise<number> {
   let config: BlastproofConfig;
   try {
-    config = applyUrlOverride(await loadConfig(options.cwd), options.url);
+    config = applyUrlOverride(
+      await loadConfig(options.cwd, process.env, options.environment),
+      options.url,
+    );
   } catch (error) {
     if (error instanceof ConfigError) {
       console.error(`error: ${error.message}`);
@@ -912,7 +923,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
 
   const { provider, modelId } = createModel(config.llm);
   console.log(
-    `blastproof run: ${selected.length} test(s), provider=${provider} model=${modelId}, base_url=${config.base_url}`,
+    `blastproof run: ${selected.length} test(s), provider=${provider} model=${modelId}, ${describeRunTarget(config)}`,
   );
   // One log for the whole run, so tests running at once add to one total
   // (design a-decision-model-judges-first, D7).
@@ -982,6 +993,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
         session = await authenticate({
           auth: config.auth,
           cwd: options.cwd,
+          environment: config.environment,
           baseUrl: config.base_url,
           allowedOrigins: config.allowed_origins,
           browser: browser as unknown as BrowserLike,

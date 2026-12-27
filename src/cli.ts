@@ -78,6 +78,7 @@ program
   .option('--query <text>', 'only run tests whose summary contains <text> (case-insensitive)')
   .option('--impacted', 'run only tests impacted by the diff vs --base (uses routes: mappings)')
   .option('--base <ref>', 'base git ref for --impacted', 'main')
+  .option('--environment <name>', 'run in this named environment of the config (environments:)')
   .option('--url <url>', 'override config base_url for this run only (config file untouched)')
   .option('--dry-run', 'print the selection plan and exit without launching a browser or calling the LLM')
   .option(
@@ -118,6 +119,7 @@ program
       query?: string;
       impacted?: boolean;
       base: string;
+      environment?: string;
       url?: string;
       dryRun?: boolean;
       minScore?: number;
@@ -139,6 +141,7 @@ program
           query: options.query,
           impacted: options.impacted,
           base: options.base,
+          environment: options.environment,
           url: options.url,
           dryRun: options.dryRun,
           minScore: options.minScore,
@@ -163,6 +166,7 @@ program
   .command('plan')
   .description('Generate plain-English YAML tests for affected routes no test covers yet')
   .option('--base <ref>', 'base git ref for the diff', 'main')
+  .option('--environment <name>', 'run in this named environment of the config (environments:)')
   .option('--url <url>', 'override config base_url for this run only (config file untouched)')
   .option('--route <route>', 'generate for this route, bypassing the diff (repeatable)', collect, [])
   .option('--write', 'persist drafts under .blastproof/tests/ instead of previewing them')
@@ -188,6 +192,7 @@ program
   .action(
     async (options: {
       base: string;
+      environment?: string;
       url?: string;
       route: string[];
       write?: boolean;
@@ -200,6 +205,7 @@ program
         process.exitCode = await planCommand({
           cwd: process.cwd(),
           base: options.base,
+          environment: options.environment,
           url: options.url,
           routes: options.route,
           write: options.write,
@@ -219,6 +225,7 @@ program
   .command('test')
   .description('Full PR pipeline: run the tests covering the diff, then draft tests for the gaps')
   .option('--base <ref>', 'base git ref for the diff', 'main')
+  .option('--environment <name>', 'run in this named environment of the config (environments:)')
   .option('--url <url>', 'override config base_url for this run only (config file untouched)')
   .option(
     '--min-score <n>',
@@ -250,6 +257,7 @@ program
   .action(
     async (options: {
       base: string;
+      environment?: string;
       url?: string;
       minScore?: number;
       junit?: string | boolean;
@@ -266,6 +274,7 @@ program
         process.exitCode = await testCommand({
           cwd: process.cwd(),
           base: options.base,
+          environment: options.environment,
           url: options.url,
           minScore: options.minScore,
           junit: options.junit,

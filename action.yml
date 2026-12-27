@@ -38,6 +38,9 @@ inputs:
   url:
     description: Base URL of the application under test. Overrides the config.
     required: false
+  environment:
+    description: 'Named environment of the config to run in (environments:). An explicit url still wins over its base_url.'
+    required: false
   min-score:
     description: >
       Require a weighted score of at least this (0-100). Replaces the
@@ -123,6 +126,7 @@ runs:
         BLASTPROOF_LLM_MODEL: ${{ inputs.model }}
         BLASTPROOF_LLM_BASE_URL: ${{ inputs.llm-base-url }}
         BLASTPROOF_BASE_URL: ${{ inputs.url }}
+        BLASTPROOF_ENVIRONMENT: ${{ inputs.environment }}
       run: |
         junit="${{ inputs.junit }}"
         if [ -z "$junit" ]; then

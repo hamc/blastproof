@@ -60,6 +60,12 @@ export interface BrowserLike {
 export interface AuthenticateOptions {
   auth: AuthConfig;
   cwd: string;
+  /**
+   * The environment the run is for, when one was named. A cached session is
+   * reused only for the environment it was captured in (design
+   * name-the-environments-a-suite-runs-in, D3).
+   */
+  environment?: string;
   baseUrl: string;
   browser: BrowserLike;
   brain: AgentBrain;
@@ -139,9 +145,12 @@ async function fromStorageState(file: string): Promise<AuthSession> {
       `Invalid storage state at ${file}: expected an object with "cookies" and "origins" arrays.`,
     );
   }
-  // The cache keeps session storage beside Playwright's fields (design
+  // The cache keeps session storage and the environment's name beside Playwright's fields (design
   // carry-the-whole-session, D5); Playwright must not be handed it.
-  const { sessionStorage, ...storageState } = parsed as StorageState & { sessionStorage?: unknown };
+  const { sessionStorage, environment: _environment, ...storageState } = parsed as StorageState & {
+    sessionStorage?: unknown;
+    environment?: unknown;
+  };
   return { storageState, ...(isSessionStorageSeed(sessionStorage) ? { sessionStorage } : {}) };
 }
 
@@ -375,23 +384,28 @@ async function checkWhereUsed(
   }
 }
 
-/** Reads the cached session, or undefined when absent or unusable. */
-async function readCached(cwd: string): Promise<AuthSession | undefined> {
+/** Reads the cached session, or undefined when absent, unusable or another environment's. */
+async function readCached(cwd: string, environment: string | undefined): Promise<AuthSession | undefined> {
   try {
-    return await fromStorageState(path.join(cwd, AUTH_STATE_RELATIVE_PATH));
+    const file = path.join(cwd, AUTH_STATE_RELATIVE_PATH);
+    const { environment: captured } = JSON.parse(await readFile(file, 'utf8')) as { environment?: unknown };
+    if (captured !== environment) return undefined;
+    return await fromStorageState(file);
   } catch {
     return undefined;
   }
 }
 
 /** Persists the captured session. Never logged: it is a live credential (design D7). */
-async function writeCached(cwd: string, session: AuthSession): Promise<void> {
+async function writeCached(cwd: string, environment: string | undefined, session: AuthSession): Promise<void> {
   if (!session.storageState) return;
   const file = path.join(cwd, AUTH_STATE_RELATIVE_PATH);
   await mkdir(path.dirname(file), { recursive: true });
-  const cached = session.sessionStorage
-    ? { ...session.storageState, sessionStorage: session.sessionStorage }
-    : session.storageState;
+  const cached = {
+    ...session.storageState,
+    ...(session.sessionStorage ? { sessionStorage: session.sessionStorage } : {}),
+    ...(environment !== undefined ? { environment } : {}),
+  };
   await writeFile(file, JSON.stringify(cached), 'utf8');
 }
 
@@ -405,7 +419,7 @@ export async function authenticate(options: AuthenticateOptions): Promise<AuthSe
   const { auth, cwd } = options;
 
   if (auth.cache) {
-    const cached = await readCached(cwd);
+    const cached = await readCached(cwd, options.environment);
     if (cached) return cached;
   }
 
@@ -418,7 +432,7 @@ export async function authenticate(options: AuthenticateOptions): Promise<AuthSe
   }
 
   const session = await fromSteps(options);
-  if (auth.cache) await writeCached(cwd, session);
+  if (auth.cache) await writeCached(cwd, options.environment, session);
   return session;
 }
 

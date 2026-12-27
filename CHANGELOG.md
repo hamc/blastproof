@@ -5,6 +5,15 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **Named environments** ([#11](https://github.com/hamc/blastproof/issues/11)). A suite that runs
+  locally, on a preview and in staging can name each place under `environments:`, with its own
+  `base_url`, `allowed_origins` and `auth`, and choose one with `--environment staging`,
+  `BLASTPROOF_ENVIRONMENT` or the Action's `environment` input. What an environment sets replaces
+  the top-level setting, and an unknown name stops the run instead of testing the wrong
+  application. A session kept by `auth.cache` is reused only in the environment it came from.
+
 ## [0.40.0] — 2026-12-26
 
 Minor. The agent follows new tabs and popups, and can scroll, so a link that opens a tab, a

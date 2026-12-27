@@ -23,6 +23,7 @@ const envMappedInputs: Record<string, string> = {
   model: 'BLASTPROOF_LLM_MODEL',
   'llm-base-url': 'BLASTPROOF_LLM_BASE_URL',
   url: 'BLASTPROOF_BASE_URL',
+  environment: 'BLASTPROOF_ENVIRONMENT',
 };
 
 async function optionsOf(command: string): Promise<string[]> {

@@ -29,6 +29,7 @@ import {
 import { SecretsMask } from '../runner/env.js';
 import {
   applyUrlOverride,
+  describeRunTarget,
   EXIT_FAILED,
   EXIT_OK,
   EXIT_USAGE,
@@ -42,6 +43,8 @@ export interface PlanOptions extends BudgetFlags {
   base?: string;
   /** Overrides config base_url for this run only; the config file is never mutated. */
   url?: string;
+  /** Runs in this named environment of the config (`--environment`). */
+  environment?: string;
   /** Explicit routes (`--route`), bypassing diff and impact analysis entirely. */
   routes?: string[];
   /** Persist drafts under `.blastproof/tests/` instead of previewing them. */
@@ -148,7 +151,10 @@ async function resolveTargets(
 export async function planCommand(options: PlanOptions): Promise<number> {
   let config: BlastproofConfig;
   try {
-    config = applyUrlOverride(await loadConfig(options.cwd), options.url);
+    config = applyUrlOverride(
+      await loadConfig(options.cwd, process.env, options.environment),
+      options.url,
+    );
   } catch (error) {
     if (error instanceof ConfigError) {
       console.error(`error: ${error.message}`);
@@ -216,7 +222,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
   const brain = createPlanner(model, undefined, budget);
   const base = options.routes && options.routes.length > 0 ? undefined : (options.base ?? 'main');
   console.log(
-    `blastproof plan: ${work.length} route(s), provider=${provider} model=${modelId}, base_url=${config.base_url}`,
+    `blastproof plan: ${work.length} route(s), provider=${provider} model=${modelId}, ${describeRunTarget(config)}`,
   );
 
   // Same scope as `run`: the auth credential plus every placeholder in the suite.
@@ -258,6 +264,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
         session = await authenticate({
           auth: config.auth,
           cwd: options.cwd,
+          environment: config.environment,
           baseUrl: config.base_url,
           allowedOrigins: config.allowed_origins,
           browser: browser as unknown as BrowserLike,

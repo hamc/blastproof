@@ -29,6 +29,7 @@ Executes tests and reports a priority-weighted score.
 | `--query <text>` | only tests whose summary matches |
 | `--impacted` | only tests whose routes the diff touches |
 | `--base <ref>` | git ref the diff is taken against; defaults to `main`, so a repository whose trunk is `master` must pass it |
+| `--environment <name>` | run in this environment of the config's `environments:`; a name it does not define exits 2 |
 | `--url <url>` | override `base_url` for this run; the config file is untouched |
 | `--dry-run` | resolve selection and print it; no browser, no model call |
 | `--min-score <n>` | exit 1 below this score; 0–100 |
@@ -50,6 +51,7 @@ Generates plain-English YAML drafts for routes, reading the rendered accessibili
 |---|---|
 | `--route <route>` | generate for this route, bypassing the diff; repeatable |
 | `--base <ref>` | git ref the diff is taken against; defaults to `main`, so a repository whose trunk is `master` must pass it |
+| `--environment <name>` | run in this environment of the config's `environments:`; a name it does not define exits 2 |
 | `--url <url>` | override `base_url` for this run |
 | `--write` | persist drafts under `.blastproof/tests/` instead of previewing |
 | `--dry-run` | print which routes would generate drafts; no browser, no model call |
@@ -70,6 +72,7 @@ The order matters and so does the boundary: **the drafts it produces are not exe
 | flag | effect |
 |---|---|
 | `--base <ref>` | git ref the diff is taken against; defaults to `main`, so a repository whose trunk is `master` must pass it |
+| `--environment <name>` | run in this environment of the config's `environments:`; a name it does not define exits 2 |
 | `--url <url>` | override `base_url` for this run |
 | `--write` | persist generated drafts |
 | `--min-score <n>` | exit 1 below this score; 0–100 |

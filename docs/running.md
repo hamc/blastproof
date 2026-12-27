@@ -19,6 +19,7 @@ Common flags — `blastproof <command> --help` has the full list:
 | --- | --- |
 | `--dry-run` | Print the selection (or, for `plan`, the routes it would draft) and exit. No browser, no API key |
 | `--tag` · `--priority` · `--query` | Select a subset of tests |
+| `--environment <name>` | Run in a named environment of the config — see [`environments`](./configuration.md#environments--one-suite-several-places-to-run) |
 | `--url <url>` | Override `base_url` for this run (e.g. a PR preview) |
 | `--min-score <n>` | Gate on a weighted score instead of all-must-pass |
 | `--fail-on-unmapped` | Fail when a changed file matches no `routes:` or `ignore:` glob |
