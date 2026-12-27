@@ -24,7 +24,7 @@ const BUTTONS: Record<string, string> = {
   Reject: "Promise.reject(new RangeError('out of stock'))",
   Log: "console.error('checkout failed', { code: 7 }, new Error('inner'))",
   'Long token': "console.error('failed', { token: 'k3y'.repeat(80) })",
-  'Not JSON': "setTimeout(() => JSON.parse('hunter2-longer'))",
+  'Not JSON': "setTimeout(() => JSON.parse('hunter2-longer-than-v8-quotes-whole-in-its-message'))",
   Images: "for (const n of [1, 2, 3, 4]) new Image().src = '/404/' + n; setTimeout(() => fetch('/api/orders', { method: 'POST' }), 50)",
   Refused: "fetch('/drop').catch(() => {})",
   Foreign: "const s = document.createElement('script'); s.src = 'OUTSIDE/ad.js'; document.body.append(s)",
@@ -97,6 +97,8 @@ async function scenario(name: string, sameStep: boolean): Promise<void> {
   const brain: AgentBrain = {
     nextAction: async (input) => {
       if (input.step === 'verify it') return { action: 'fail', reasoning: 'not there' };
+      // Reports arrive when the network says so; the step waits, so each is its own.
+      if (clicked) await new Promise((resolve) => setTimeout(resolve, 500));
       if (clicked) return { action: sameStep ? 'fail' : 'done', reasoning: 'clicked' };
       clicked = true;
       const ref = [...indexRefs(input.snapshot)].find(([, element]) => element.name === name)?.[0];

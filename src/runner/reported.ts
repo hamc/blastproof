@@ -14,6 +14,7 @@ const MAX_EARLIER = 4;
 /** Kept, and shown, of what came from other origins (D3). */
 const MAX_OUTSIDE_KEPT = 50;
 const MAX_OUTSIDE = 3;
+const SERVER_ERROR = / answered 5\d\d$/;
 const MAX_TEXT = 200;
 const MAX_STEP_TEXT = 80;
 /** What is kept of one text until the test ends; far past what is shown, so the cut is not in it. */
@@ -74,8 +75,12 @@ function originOf(url: string | undefined): string | undefined {
   }
 }
 
-/** A redaction label holds a space, and is part of the address around it. */
-const LABEL = String.raw`\[redacted(?: \w+)?\]`;
+/**
+ * A redaction label with a name holds a space, and is part of the address
+ * around it. The name is not optional here: one without it is matched by the
+ * other alternative too, and the two together backtrack exponentially (review).
+ */
+const LABEL = String.raw`\[redacted \w+\]`;
 const WORD = new RegExp(String.raw`(?:${LABEL}|[^\s"'\x60<>])+`, 'g');
 const USER = new RegExp(String.raw`//(?:${LABEL}|[^/\s?#])*@`, 'g');
 const PARAMETER = new RegExp(String.raw`&[\w.\-[\]%]+=["'\x60]?(?:${LABEL}|[^\s"'\x60<>&])*`, 'g');
@@ -96,16 +101,16 @@ function withoutQueries(text: string): string {
     .replace(PARAMETER, '');
 }
 
+/** V8's quotation of about 20 characters around what is not JSON, when it is less than the whole. */
+const QUOTED_PIECE = /(?:\.\.\.)?"[^]{0,60}?"\.\.\.|\.\.\."[^]{0,60}?"(?= is not valid JSON)/g;
+
 /**
  * Without the pieces of a value the browser itself had cut, which the mask
  * cannot find (D5): Chromium shortens a long string of a logged object around a
  * `…`, and V8 quotes the start of what is not JSON.
  */
 function withoutPieces(text: string): string {
-  const end = text.indexOf(' is not valid JSON');
-  const start = text.indexOf('"');
-  const whole = end >= 0 && start >= 0 && start < end ? `${text.slice(0, start)}"…"${text.slice(end)}` : text;
-  return whole.replace(WORD, (word) => (word.includes('…') ? '…' : word));
+  return text.replace(QUOTED_PIECE, '"…"').replace(WORD, (word) => (word.includes('…') ? '…' : word));
 }
 
 /** As `JSON.stringify` had them before it escaped them. */
@@ -118,6 +123,14 @@ function decoded(text: string): string {
   return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
 }
 
+/** Without the word it ends in, when it was cut: half a secret is one the mask does not find. */
+function bounded(text: string): string {
+  if (text.length <= MAX_KEPT_TEXT) return text;
+  const cut = text.slice(0, MAX_KEPT_TEXT);
+  const space = Math.max(cut.lastIndexOf(' '), cut.lastIndexOf('\n'));
+  return space > MAX_KEPT_TEXT / 2 ? cut.slice(0, space) : cut;
+}
+
 function short(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
@@ -128,8 +141,13 @@ function short(text: string, max: number): string {
  * an address encodes some characters of a secret and leaves others (D5).
  */
 function line(text: string, mask: (text: string) => string, max = MAX_TEXT): string {
-  const whole = mask(unescaped(mask(text)));
-  const clean = mask(decoded(withoutQueries(withoutPieces(whole))));
+  const masked = mask(text);
+  const plain = unescaped(masked);
+  const found = mask(plain);
+  // The unescaped form only when it held a secret: it spoils a Windows path.
+  const whole = found === plain ? masked : found;
+  // Queries go again once decoded: a `%3F` is a query's start by then.
+  const clean = withoutQueries(mask(decoded(withoutQueries(withoutPieces(whole)))));
   // `##[` is a command to GitHub's runner anywhere in a line, and `##vso[` to Azure's.
   return short(printable(clean.replace(/\s+/g, ' ').trim()).replace(/##(?=\[|vso\[)/g, '# #'), max);
 }
@@ -151,7 +169,7 @@ export class BrowserReports {
   }
 
   private add(kind: Kind, whole: string): void {
-    const text = whole.slice(0, MAX_KEPT_TEXT);
+    const text = bounded(whole);
     const step = this.steps[this.steps.length - 1]!;
     const same = step.kept[kind].find((entry) => entry.text === text);
     if (same) same.count++;
@@ -161,7 +179,9 @@ export class BrowserReports {
 
   private addOutside(what: string): void {
     const count = this.outside.get(what);
-    if (count === undefined && this.outside.size >= MAX_OUTSIDE_KEPT) this.outsideDropped++;
+    // Those listed first have as many places again, so the rest cannot take them all.
+    const places = SERVER_ERROR.test(what) ? 2 * MAX_OUTSIDE_KEPT : MAX_OUTSIDE_KEPT;
+    if (count === undefined && this.outside.size >= places) this.outsideDropped++;
     else this.outside.set(what, (count ?? 0) + 1);
   }
 
@@ -186,7 +206,8 @@ export class BrowserReports {
 
   private request(kind: Kind, request: RequestLike, outcome: string): void {
     const origin = originOf(request.url());
-    if (origin === undefined) return;
+    // A `blob:` or `data:` address is the page's own memory, not a request to a server.
+    if (origin === undefined || !request.url().startsWith('http')) return;
     // The path without the query and the user name (D5).
     if (this.allowed.has(origin)) this.add(kind, `${request.method()} ${origin}${new URL(request.url()).pathname} ${outcome}`);
     else this.addOutside(`${request.method()} ${origin} ${outcome}`);
@@ -241,7 +262,7 @@ export class BrowserReports {
 
     if (this.outside.size > 0) {
       // A server that answered 5xx first: an API nobody declared, more often than an advert.
-      const all = [...this.outside].sort(([a], [b]) => Number(/ answered 5\d\d$/.test(b)) - Number(/ answered 5\d\d$/.test(a)));
+      const all = [...this.outside].sort(([a], [b]) => Number(SERVER_ERROR.test(b)) - Number(SERVER_ERROR.test(a)));
       const rest = all.slice(MAX_OUTSIDE).reduce((sum, [, count]) => sum + count, this.outsideDropped);
       lines.push(
         'outside base_url and allowed_origins, so not shown in full: ' +

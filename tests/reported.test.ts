@@ -57,6 +57,7 @@ describe('what the browser reported', () => {
     log(context, 'Failed to load resource: the server responded with a status of 500 ()');
     context.emit('requestfailed', request(`${APP}/poll`, 'GET', 'net::ERR_ABORTED'));
     context.emit('requestfailed', request('data:text/plain,x'));
+    context.emit('requestfailed', request(`blob:${APP}/1234`));
     expect(reports.lines(plain)).toEqual([]);
   });
 
@@ -146,6 +147,8 @@ describe('what the browser reported', () => {
     ]);
     for (let n = 0; n < 1000; n++) respond(context, 404, `https://m${n}.example.com/`);
     expect(reports.lines(plain)[0]).toMatch(/, and 1002 more$/);
+    respond(context, 502, 'https://late.example.com/');
+    expect(reports.lines(plain)[0]).toContain('GET https://late.example.com answered 502');
   });
 
   it('takes a report with no address of its own as the page’s', () => {
@@ -204,11 +207,39 @@ describe('what the browser reported', () => {
     const { context, reports } = browser();
     reports.startStep('a');
     raise(context, new SyntaxError(`Unexpected token 'h', "hunter2-lo"... is not valid JSON`));
+    log(context, `Response is not valid JSON: ..."a"b"... is not valid JSON, ..."er2-x" is not valid JSON`);
+    log(context, '"undefined" is not valid JSON');
     log(context, 'login failed {token: eyJhbGci…A1b2C3d4, code: 7}');
     expect(reports.lines(plain)).toEqual([
       `uncaught SyntaxError: Unexpected token 'h', "…" is not valid JSON`,
+      'console.error: Response is not valid JSON: "…" is not valid JSON, "…" is not valid JSON',
+      'console.error: "undefined" is not valid JSON',
       'console.error: login failed {token: … code: 7}',
     ]);
+  });
+
+  it('drops a query the address had encoded', () => {
+    const { context, reports } = browser();
+    reports.startStep('a');
+    respond(context, 500, `${APP}/r/%2Fcb%3Ftoken%3Ds3cr3t`);
+    log(context, `${APP}/x%3Ftoken%3Ds3cr3t`);
+    expect(reports.lines(plain)).toEqual([`GET ${APP}/r//cb answered 500`, `console.error: ${APP}/x`]);
+  });
+
+  it('leaves a Windows path as it is', () => {
+    const { context, reports } = browser();
+    reports.startStep('a');
+    log(context, 'C:\\new\\table');
+    expect(reports.lines(plain)).toEqual(['console.error: C:\\new\\table']);
+  });
+
+  it('does not show the half of a secret where a huge text was cut', () => {
+    const mask = new SecretsMask();
+    mask.add('hunter2-longer', 'PW');
+    const { context, reports } = browser();
+    reports.startStep('a');
+    log(context, `${' '.repeat(63_980)}hunter2-longer`);
+    expect(reports.lines((text) => mask.mask(text))).toEqual(['console.error:']);
   });
 
   it('drops the rest of a query that a space or a quote had split', () => {
@@ -251,10 +282,10 @@ describe('what the browser reported', () => {
   });
 
   it('reads a message written to be slow in linear time', () => {
-    for (const hostile of ['/', '//', '//a', '[redacted', '[redacted a', '?', '//a@', '//', '&a', '&a=', '%2', '%25', '\\\\', '"', '…', ' ', '\n']) {
+    for (const hostile of ['/', '//', '//a', '[redacted', '[redacted a', '[redacted]', '//[redacted]', '[redacted a]', '//[redacted a]', '"...', '..."', '?', '//a@', '//', '&a', '&a=', '%2', '%25', '\\\\', '"', '…', ' ', '\n']) {
       const { context, reports } = browser();
       reports.startStep('a');
-      log(context, `x${hostile.repeat(200_000)}x`);
+      log(context, `//${hostile.repeat(200_000)}x`);
       const started = performance.now();
       expect(reports.lines(plain)).toHaveLength(1);
       expect(performance.now() - started, JSON.stringify(hostile)).toBeLessThan(1_000);
