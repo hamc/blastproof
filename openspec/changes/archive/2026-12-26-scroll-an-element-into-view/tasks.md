@@ -21,4 +21,4 @@
 
 - [x] 3.1 `docs/writing-tests.md` (scroll-to leaves the unsupported list), the authoring reference if it lists actions, the CHANGELOG, AGENTS.md's `actions.ts` line
 - [x] 3.2 `npm run build`, `npm run typecheck`, `npm test` pass
-- [ ] 3.3 Archive in the same pull request, as its own commit
+- [x] 3.3 Archive in the same pull request, as its own commit
