@@ -1,0 +1,2 @@
+# The tests compare the text of docs, the skill and the demo app byte for byte.
+* text=auto eol=lf

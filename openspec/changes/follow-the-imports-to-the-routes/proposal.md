@@ -10,7 +10,7 @@
 - `--fail-on-unmapped` is exactly as strict as before. Such a file is still unclassified, and the message now names the routes it is imported from, which is most of the line to write.
 - A changed file whose own mapping leaves out a route it is imported from is named in the impact report. The mapping still decides what is selected.
 - `run`, `plan` and the report of uncommitted work use the same imports.
-- A changed file with a non-ASCII name matches its glob. Git quoted it, so none ever did.
+- A changed file with a non-ASCII name matches its glob. Git quoted it, so none ever did, and the gate blocked on it whatever the config said.
 - No new configuration, no new dependency, no model call.
 
 ## Impact

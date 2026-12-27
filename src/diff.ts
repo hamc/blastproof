@@ -7,6 +7,15 @@ export class DiffError extends Error {
   }
 }
 
+/**
+ * A file name safe to print. One can hold a terminal's escape codes or reverse
+ * the text around it, and a pull request chooses the names in its diff. No
+ * `routes:` or `ignore:` glob is written with such a character.
+ */
+export function printable(file: string): string {
+  return file.replace(/[\x00-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '\uFFFD');
+}
+
 function toDiffError(error: unknown, baseRef: string): DiffError {
   const message = error instanceof Error ? error.message : String(error);
   if (/not a git repository/i.test(message)) {
@@ -40,7 +49,7 @@ export async function getChangedFiles(
 ): Promise<string[]> {
   try {
     const summary = await simpleGit({ baseDir: cwd, config: ['core.quotepath=off'] }).diffSummary(['--name-only', `${baseRef}...HEAD`]);
-    return summary.files.map((file) => file.file).sort();
+    return summary.files.map((file) => printable(file.file)).sort();
   } catch (error) {
     throw toDiffError(error, baseRef);
   }
@@ -70,10 +79,10 @@ export async function getUncommittedFiles(cwd: string = process.cwd()): Promise<
     const status = await simpleGit(cwd).status();
     const paths = new Set<string>();
     for (const file of status.files) {
-      paths.add(file.path.replace(/\\/g, '/'));
+      paths.add(printable(file.path.replace(/\\/g, '/')));
       // simple-git carries the pre-rename path here and nowhere else in `files`.
       const from = (file as { from?: string }).from;
-      if (from) paths.add(from.replace(/\\/g, '/'));
+      if (from) paths.add(printable(from.replace(/\\/g, '/')));
     }
     return [...paths].sort();
   } catch (error) {

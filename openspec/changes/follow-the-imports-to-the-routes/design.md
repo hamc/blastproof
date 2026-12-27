@@ -18,7 +18,7 @@ Imports are found with regular expressions, not with a parser. A parser for ever
 
 It covers `import`, `export … from`, `import()` and `require()` with a literal, `new URL('…', import.meta.url)`, `src` on a component's `<script>` and `<style>`, and `@import`/`@use`/`@forward` in stylesheets. An `import type` is left out, since nothing of it reaches the page. The source is read twice, as it is and without its comments, because a comment can sit inside an import and a string can look like a comment.
 
-A pull request writes the source this reads, so every pattern is linear. The first version took minutes on 170 bytes of comments, and a test now holds each pattern to 100,000 repetitions of what would hurt it.
+A pull request writes the source this reads, so every pattern is linear. The first version took minutes on 170 bytes of comments, and a test now holds each pattern to 100,000 repetitions of what would hurt it. Resolving is not linear for every repository somebody could write, so it has a limit of 20 s, past which the run goes on as D6 says.
 
 Specifiers resolve as the project's own tools resolve them: extensions and `index`, `./x.js` for `x.ts`, `paths` and `baseUrl` merged down the `extends` of the nearest `tsconfig.json` or `jsconfig.json` and its `references`, a package of the same repository by its name and `exports`, and `#name` through `package.json`'s `imports`. Where conditions choose one file per platform, all of them count. `@/`, `~/` and `$lib/` that nothing declares are looked for where frameworks put them, because a generated tsconfig is not in git.
 
@@ -46,7 +46,7 @@ A test mapped along with its page would select that page for whatever else the t
 
 The run says so and goes on with the globs alone.
 
-The files read are the ones git tracks or would track, as they are on disk, up to 1 MB each. Links are not followed. A name with a control character in it is left out, since it would be printed. A file missing from the disk (deleted, or outside a sparse checkout) imports nothing.
+The files read are the ones git tracks or would track, as they are on disk, up to 1 MB each. Links are not followed. A name with a control character or a text-direction mark in it is left out, and a changed file with one is printed with it replaced, since a terminal would act on it. A file missing from the disk (deleted, or outside a sparse checkout) imports nothing.
 
 ## Known limits
 

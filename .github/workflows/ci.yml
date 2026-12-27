@@ -12,8 +12,16 @@ concurrency:
 
 jobs:
   build:
-    name: build · typecheck · test
-    runs-on: ubuntu-latest
+    name: build · typecheck · test${{ matrix.suffix }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            suffix: ''
+          - os: windows-latest
+            suffix: ' (windows)'
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
 

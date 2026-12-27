@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { simpleGit } from 'simple-git';
+import { printable } from './diff.js';
 import { runWithConcurrency } from './runner/pool.js';
 
 /**
@@ -134,6 +135,12 @@ interface Aliases {
   paths: Entry[];
 }
 
+/** The same two, as given, and where. */
+interface Merged {
+  baseUrl?: { given: string; dir: string };
+  paths?: { given: Record<string, unknown>; dir: string };
+}
+
 interface WorkspacePackage {
   dir: string;
   manifest: Record<string, unknown>;
@@ -151,6 +158,8 @@ const BUILD_DIR = /^(\.\/)?(dist|build|lib|out|esm|cjs)\//;
 /** Turns specifiers into files of the repository. */
 class Resolver {
   private readonly aliases = new Map<string, Aliases[]>();
+  private readonly merges = new Map<string, Merged>();
+  private readonly resolved = new Map<string, string[]>();
 
   constructor(
     private readonly files: ReadonlySet<string>,
@@ -163,6 +172,13 @@ class Resolver {
   ) {}
 
   resolve(specifier: string, from: string): string[] {
+    const key = `${path.posix.dirname(from)}\0${specifier}`;
+    let found = this.resolved.get(key);
+    if (!found) this.resolved.set(key, (found = this.find(specifier, from)));
+    return found;
+  }
+
+  private find(specifier: string, from: string): string[] {
     const query = specifier.slice(1).search(/[?#]/);
     const bare = query === -1 ? specifier : specifier.slice(0, query + 1);
     const dir = path.posix.dirname(from);
@@ -243,9 +259,12 @@ class Resolver {
       // A solution file holds only references, and the aliases are in the
       // tsconfig.app.json it points at.
       const { references } = this.configs.get(file)!;
-      for (const reference of Array.isArray(references) ? references : []) {
-        if (!isRecord(reference) || !isString(reference.path)) continue;
-        const target = this.config(reference.path.startsWith('.') ? reference.path : `./${reference.path}`, dir);
+      const targets = (Array.isArray(references) ? references : []).map((reference) =>
+        isRecord(reference) && isString(reference.path)
+          ? this.config(reference.path.startsWith('.') ? reference.path : `./${reference.path}`, dir)
+          : undefined,
+      );
+      for (const target of new Set(targets)) {
         if (target !== undefined) found.push(this.aliasesIn(target, path.posix.dirname(target)));
       }
     }
@@ -267,23 +286,32 @@ class Resolver {
       .find((candidate) => this.configs.has(candidate));
   }
 
-  /** `paths` and `baseUrl` as TypeScript merges them: each is the last one given, down the `extends`. */
+  /**
+   * `paths` and `baseUrl` as TypeScript merges them: each is the last one given,
+   * down the `extends`. Kept per file, since one parent can be reached by many
+   * ways, and as given, since `${configDir}` depends on who asks.
+   */
+  private merged(file: string): Merged {
+    const known = this.merges.get(file);
+    if (known) return known;
+    // In place before its parents are read, so a cycle ends here.
+    const merged: Merged = {};
+    this.merges.set(file, merged);
+    const config = this.configs.get(file)!;
+    const dir = path.posix.dirname(file);
+    for (const parent of [config.extends].flat().filter(isString)) {
+      const target = this.config(parent, dir);
+      if (target !== undefined) Object.assign(merged, this.merged(target));
+    }
+    const options = isRecord(config.compilerOptions) ? config.compilerOptions : {};
+    if (isString(options.baseUrl)) merged.baseUrl = { given: options.baseUrl, dir };
+    if (isRecord(options.paths)) merged.paths = { given: options.paths, dir };
+    return merged;
+  }
+
   private aliasesIn(file: string, leaf: string): Aliases {
-    let baseUrl: string | undefined;
-    let paths: { given: Record<string, unknown>; dir: string } | undefined;
-    const visit = (at: string, seen: ReadonlySet<string>): void => {
-      const config = this.configs.get(at);
-      if (!config || seen.has(at)) return;
-      const dir = path.posix.dirname(at);
-      for (const parent of [config.extends].flat().filter(isString)) {
-        const target = this.config(parent, dir);
-        if (target !== undefined) visit(target, new Set([...seen, at]));
-      }
-      const options = isRecord(config.compilerOptions) ? config.compilerOptions : {};
-      if (isString(options.baseUrl)) baseUrl = fromConfig(options.baseUrl, dir, leaf);
-      if (isRecord(options.paths)) paths = { given: options.paths, dir };
-    };
-    visit(file, new Set());
+    const { baseUrl: base, paths } = this.merged(file);
+    const baseUrl = base && fromConfig(base.given, base.dir, leaf);
     const entries = Object.entries(paths?.given ?? {}).map(([pattern, targets]) => ({
       pattern,
       targets: [targets]
@@ -371,8 +399,17 @@ interface Entry {
   targets: string[];
 }
 
+const entriesKnown = new WeakMap<object, Entry[]>();
+
 function entriesOf(map: unknown): Entry[] {
-  return isRecord(map) ? Object.entries(map).map(([pattern, value]) => ({ pattern, targets: stringsIn(value) })) : [];
+  if (!isRecord(map)) return [];
+  let entries = entriesKnown.get(map);
+  if (!entries) entriesKnown.set(map, (entries = readEntries(map)));
+  return entries;
+}
+
+function readEntries(map: Record<string, unknown>): Entry[] {
+  return Object.entries(map).map(([pattern, value]) => ({ pattern, targets: stringsIn(value) }));
 }
 
 /** The targets for a name, the exact pattern first and then the longest prefix, as TypeScript and Node order them. */
@@ -391,6 +428,16 @@ function targetsOf(entries: readonly Entry[], name: string): string[] {
     .flatMap(({ targets }) => targets);
 }
 
+/**
+ * The patterns are linear and resolving is not quite, on a repository written to
+ * be slow. Past this the run goes on without the imports, and says so; the
+ * largest repository measured took half a second.
+ */
+const LIMIT_MS = 20_000;
+
+/** Longer than any path is. Normalising one of 300 KB alone took 20 s. */
+const MAX_SPECIFIER = 1_000;
+
 /** How many files are read at once. */
 const READERS = 32;
 
@@ -398,6 +445,7 @@ const READERS = 32;
 export async function importGraph(
   files: readonly string[],
   read: (file: string) => Promise<string>,
+  limitMs = LIMIT_MS,
 ): Promise<ImportGraph> {
   const all = new Set(files);
   // A file git lists and the disk does not have was deleted in the working tree.
@@ -443,8 +491,11 @@ export async function importGraph(
   const resolver = new Resolver(all, configs, packages, manifests);
   const importers = new Map<string, Set<string>>();
   const sources = files.filter((file) => READ.has(extensionOf(file)) && !NOT_SHIPPED.test(file));
+  const started = performance.now();
   await runWithConcurrency(sources, READERS, async (file) => {
     for (const specifier of specifiersOf(file, await text(file))) {
+      if (performance.now() - started > limitMs) throw new Error(`they took longer than ${limitMs / 1000} s to read`);
+      if (specifier.length > MAX_SPECIFIER) continue;
       for (const target of resolver.resolve(specifier, file)) {
         if (target === file) continue;
         const known = importers.get(target);
@@ -465,9 +516,8 @@ export async function repositoryImports(cwd: string): Promise<ImportGraph> {
   const git = simpleGit(cwd);
   const root = (await git.revparse(['--show-toplevel'])).trim();
   const listed = await simpleGit(root).raw(['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
-  // A name with a control character in it could write to the terminal of whoever
-  // reads the report, and no tool makes one.
-  const files = [...new Set(listed.split('\0'))].filter((file) => file !== '' && !/[\x00-\x1f\x7f-\x9f]/.test(file)).sort();
+  // A name that would have to be changed to be printed is left out: no tool makes one.
+  const files = [...new Set(listed.split('\0'))].filter((file) => file !== '' && printable(file) === file).sort();
   return importGraph(files, async (file) => {
     const target = path.join(root, file);
     // A link can lead out of the repository, or to something with no end.

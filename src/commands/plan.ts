@@ -127,10 +127,11 @@ async function resolveTargets(
 
   // Re-run the glob match per route so each generation prompt sees only the files
   // that made *that* route impacted (design D3), not the whole changed set.
+  const routesByFile = changedFiles.map(
+    (file) => [file, mapImpact([file], config.routes ?? {}, config.ignore ?? [], graph).affectedRoutes] as const,
+  );
   const filesForRoute = (route: string): string[] =>
-    changedFiles.filter((file) =>
-      mapImpact([file], config.routes ?? {}, config.ignore ?? [], graph).affectedRoutes.includes(route),
-    );
+    routesByFile.filter(([, routes]) => routes.includes(route)).map(([file]) => file);
 
   const work: RouteWork[] = [];
   const alreadyCovered: string[] = [];

@@ -110,6 +110,29 @@ describe('hostile source', () => {
     await graphOf(files);
     expect(performance.now() - started).toBeLessThan(2_000);
   });
+
+  it('is so when each tsconfig extends the next one twice', async () => {
+    const files: Record<string, string> = { 'src/a.ts': "import '@/m'", 'src/m.ts': '', 'tsconfig.json': '{ "extends": ["./tsconfig.0.json", "./tsconfig.0.json"] }' };
+    for (let i = 0; i < 60; i++) files[`tsconfig.${i}.json`] = `{ "extends": ["./tsconfig.${i + 1}.json", "./tsconfig.${i + 1}.json"] }`;
+    files['tsconfig.60.json'] = '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }';
+    expect((await graphOf(files)).importersOf('src/m.ts')).toEqual(['src/a.ts']);
+  });
+
+  it('skips a specifier no path is as long as, and stops at the time limit', async () => {
+    const files = { 'a.ts': `import './m'; import '${'../'.repeat(N)}m'`, 'm.ts': '' };
+    const started = performance.now();
+    expect((await graphOf(files)).importersOf('m.ts')).toEqual(['a.ts']);
+    expect(performance.now() - started).toBeLessThan(2_000);
+    await expect(importGraph(Object.keys(files), async () => "import './m'", -1)).rejects.toThrow('took longer than');
+  });
+
+  it('follows a chain of 5,000 files', async () => {
+    const files: Record<string, string> = { 'src/cart/x.ts': "import '../../f4999'" };
+    for (let i = 0; i < 5_000; i++) files[`f${i}.ts`] = i === 0 ? '' : `import './f${i - 1}'`;
+    const result = mapImpact(['f0.ts'], { 'src/cart/**': ['/cart'] }, [], await graphOf(files));
+    expect(result.affectedRoutes).toEqual(['/cart']);
+    expect(result.importedFrom[0]!.through[0]!.path).toHaveLength(5_001);
+  });
 });
 
 describe('importGraph', () => {
@@ -403,12 +426,23 @@ describe('run --impacted follows the imports of a real repository', () => {
   });
 
   it.skipIf(process.platform === 'win32')('reads a changed file with an accent in its name, and skips one that could write to the terminal', async () => {
-    await write({ 'src/lib/moeda-é.ts': 'export {};\n', 'src/cart/é.ts': "import '../lib/moeda-é';\n", 'src/orders/x\n::error::y.ts': "import '../lib/moeda-é';\n" });
+    await write({ 'src/lib/moeda-é.ts': 'export {};\n', 'src/cart/é.ts': "import '../lib/moeda-é';\n", 'src/orders/x\u009b2J.ts': "import '../lib/moeda-é';\n", 'src/lib/z\u009b31m\u202e.ts': 'export {};\n' });
     await git('add', '-A');
     await git('commit', '-qm', 'change');
     await run();
     expect(text()).toContain('src/lib/moeda-é.ts\n        imported by src/cart/é.ts: /cart');
-    expect(text()).not.toMatch(/^::error/m);
+    expect(text()).toContain('src/lib/z\uFFFD31m\uFFFD.ts');
+    expect(text()).not.toMatch(/[\u0080-\u009f\u202e]/);
+    expect(text()).not.toContain('imported by src/orders');
+  });
+
+  it('does not read a file too large to be source', async () => {
+    await write({ 'src/lib/money.ts': 'export const vat = 0.25;\n', 'src/orders/bundle.js': `import '../lib/money';${' '.repeat(1_000_001)}` });
+    await git('add', '-A');
+    await git('commit', '-qm', 'change');
+    await run();
+    expect(text()).toContain('imported by src/cart/total.ts');
+    expect(text()).not.toContain('bundle.js:');
   });
 
   it.skipIf(process.platform === 'win32')('does not follow a link', async () => {

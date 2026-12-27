@@ -13,16 +13,21 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
   `src/cart/total.ts`: `/cart`. A shared module nobody mapped used to select nothing. It reads
   JavaScript, TypeScript, Vue, Svelte, Astro and stylesheets, through `tsconfig.json` paths,
   workspace packages and `package.json` `imports`, with no model call and no new dependency.
-  `--impacted` can select more tests than before, never fewer, and `--fail-on-unmapped` is as strict
-  as it was: it still blocks on such a file, and now names the routes to map it to.
+  `--impacted` can select more tests than before, never fewer, so a score can move, and
+  `--fail-on-unmapped` is as strict as it was: it still blocks on such a file, and now names the
+  routes to map it to.
 - **A mapping that leaves a page out is named.** When a changed file is mapped to `/cart` and also
   imported from a page mapped to `/orders`, the impact report says so. The mapping still decides
   what runs.
+- **Windows is supported** ([#8](https://github.com/hamc/blastproof/issues/8)). The unit tests now
+  run on Windows in CI. The CLI, a run against the demo app and the tab and popup cases were also
+  run there once in a real browser, with no change needed.
 
 ### Fixed
 
 - **A changed file with an accent in its name matches its glob.** Git quoted the name, so
-  `src/café.ts` matched nothing and was always unclassified.
+  `src/café.ts` matched nothing and was always unclassified. `--fail-on-unmapped` no longer blocks
+  on one that a glob does match.
 - **A control character in a warning no longer makes the JUnit file invalid.**
 
 ## [0.41.0] — 2026-12-27

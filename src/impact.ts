@@ -45,7 +45,7 @@ function classifier(routes: Record<string, string[]>, ignore: string[]) {
 }
 
 /**
- * The mapped files a file's importers lead to: up from it, breadth first, to the
+ * The mapped files a file's importers lead to, one for each route that adds to `declared`: up from it, breadth first, to the
  * first file on each path that a glob matches (design D3). It does not go past a
  * mapped file: that mapping is somebody's statement of what the file affects,
  * and past it is the application's root, which imports every page and would
@@ -53,20 +53,37 @@ function classifier(routes: Record<string, string[]>, ignore: string[]) {
  */
 function mappedImporters(
   file: string,
+  declared: string[] | undefined,
   graph: ImportGraph,
   { isIgnored, routesOf }: ReturnType<typeof classifier>,
 ): ImportedFile['through'] {
   const found: ImportedFile['through'] = [];
-  const seen = new Set([file]);
-  const queue: ImportPath[] = [[file]];
-  for (const path of queue) {
-    for (const importer of graph.importersOf(path[path.length - 1]!)) {
-      if (seen.has(importer)) continue;
-      seen.add(importer);
+  /** The file each one was reached from: a whole path kept for each took 600 MB on a long chain. */
+  const reachedFrom = new Map<string, string | undefined>([[file, undefined]]);
+  const pathTo = (end: string): ImportPath => {
+    const path: ImportPath = [];
+    for (let at: string | undefined = end; at !== undefined; at = reachedFrom.get(at)) path.push(at);
+    return path.reverse();
+  };
+  const known = new Set(declared);
+  const queue = [file];
+  for (const at of queue) {
+    for (const importer of graph.importersOf(at)) {
+      if (reachedFrom.has(importer)) continue;
+      reachedFrom.set(importer, at);
       if (isIgnored(importer)) continue;
-      const routes = routesOf(importer);
-      if (routes === undefined) queue.push([...path, importer]);
-      else found.push({ path: [...path, importer], routes });
+      const theirs = routesOf(importer);
+      if (theirs === undefined) {
+        queue.push(importer);
+        continue;
+      }
+      // Mapped to all this file is and more: a router or a layout, which would
+      // otherwise be named for every page it composes (design D4).
+      if (declared !== undefined && declared.every((url) => theirs.includes(url))) continue;
+      const routes = theirs.filter((url) => !known.has(url));
+      if (routes.length === 0) continue;
+      found.push({ path: pathTo(importer), routes });
+      for (const url of routes) known.add(url);
     }
   }
   return found;
@@ -112,20 +129,10 @@ export function mapImpact(
     if (declared === undefined) unmapped.push(file);
     for (const url of declared ?? []) affected.add(url);
 
-    const known = new Set(declared);
-    const through: ImportedFile['through'] = [];
-    for (const { path, routes: theirs } of graph ? mappedImporters(file, graph, globs) : []) {
-      // Mapped to all this file is and more: a router or a layout, which would
-      // otherwise be named for every page it composes (design D4).
-      if (declared !== undefined && declared.every((url) => theirs.includes(url))) continue;
-      const added = theirs.filter((url) => !known.has(url));
-      if (added.length === 0) continue;
-      through.push({ path, routes: added });
-      for (const url of added) known.add(url);
-    }
+    const through = graph ? mappedImporters(file, declared, graph, globs) : [];
     if (through.length === 0) continue;
     importedFrom.push({ file, ...(declared !== undefined ? { declared } : {}), through });
-    if (declared === undefined) for (const url of known) affected.add(url);
+    if (declared === undefined) for (const { routes: added } of through) for (const url of added) affected.add(url);
   }
 
   return {

@@ -483,7 +483,7 @@ function printImpactReport(
     if (!declared) continue;
     // The mapping decides (design follow-the-imports-to-the-routes, D4); this
     // is where the code disagrees with it.
-    console.log(`      ${file} is mapped to ${declared.join(', ') || 'no route'}, and also, not selected for it:`);
+    console.log(`      ${file} is mapped to ${declared.join(', ')}, and also, not selected for it:`);
     printImporters(through);
   }
   if (impact.ignoredFiles.length > 0) {
