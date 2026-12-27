@@ -86,7 +86,9 @@ BLASTPROOF_ENVIRONMENT=staging blastproof run   # the same, for a CI job
 - An environment sets `base_url`, and may set `allowed_origins` and `auth`. Each
   one it sets **replaces** the top-level setting whole, never merges into it, and
   one it leaves out keeps the top-level value. So an environment with no `auth:`
-  signs in with the top-level one: check that those credentials belong there.
+  signs in with the top-level one: check that those credentials belong there. An
+  environment cannot turn the top-level `auth:` off. If one of your places has no
+  login, keep `auth:` out of the top level and give it to the others.
 - With no name given, nothing under `environments:` is used.
 - A name the file does not define stops the run before anything is spent. It
   never falls back to the top-level `base_url`.

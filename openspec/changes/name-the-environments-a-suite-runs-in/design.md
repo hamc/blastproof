@@ -20,9 +20,11 @@ An unknown name stops the run (exit 2). Falling back to the top level would run 
 
 *Rejected: one file per environment.* `init` writes `.auth-state.json` into a project's `.blastproof/.gitignore`, and existing projects would not ignore a new name. A captured session is a live credential, and an upgrade must not make one committable. The cost is one login when alternating.
 
-### D4. The Action passes a variable, not a flag
+### D4. The Action passes a flag, not a variable
 
-An Action pinned with an older `version:` would fail on an unknown flag. An unknown variable is ignored. `provider`, `model` and `url` already go this way.
+The Action and the CLI are pinned separately (`uses:` and `version:`). A CLI that predates environments ignores a variable it does not know, so `environment: staging` would run the top-level application and report a green: the fallback D2 forbids. Given a flag it does not know, it exits 2. `provider`, `model` and `url` go by variable, which every CLI in use reads.
+
+The input reaches the script as `BLASTPROOF_ACTION_ENVIRONMENT`, not `BLASTPROOF_ENVIRONMENT`. A step's variable overrides the job's, so an unused input would blank a `BLASTPROOF_ENVIRONMENT` set on the job. It also keeps the value out of the script's text.
 
 ## Not changed
 
@@ -30,4 +32,4 @@ Saved replays are not kept per environment. A saved action names an element by r
 
 ## Risks
 
-An environment with no `auth:` signs in with the top-level credentials at the environment's URL. That is what `--url` does today, and it is what a preview wants. The documentation says so.
+An environment with no `auth:` signs in with the top-level credentials at the environment's URL. That is what `--url` does today, and it is what a preview wants. The documentation says so. An environment cannot turn the top-level `auth` off; a project with one place that has no login gives `auth` to the others instead.

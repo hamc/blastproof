@@ -259,6 +259,7 @@ function options(auth: AuthConfig, brain: AgentBrain = stubBrain(), browser?: Br
   return {
     auth,
     cwd: dir,
+    environment: undefined,
     baseUrl: 'http://localhost:4173',
     browser: browser ?? fakeBrowser().browser,
     brain,

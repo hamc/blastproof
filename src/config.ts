@@ -437,8 +437,7 @@ function applyEnvironment(data: unknown, name: string, from: string): Record<str
   const merged = { ...file };
   for (const key of Object.keys(environmentSchema.shape)) {
     const value = (chosen as Record<string, unknown>)[key];
-    // A key written with nothing after it is null, and means "not set here".
-    if (value !== undefined && value !== null) merged[key] = value;
+    if (value !== undefined) merged[key] = value;
   }
   return merged;
 }
@@ -584,6 +583,14 @@ export async function loadConfig(
   }
 
   const { data: merged, applied } = applyEnvOverrides(data ?? {}, env);
+
+  if (environment === undefined && Object.hasOwn(merged, 'environment')) {
+    console.warn(
+      `warning: ${CONFIG_RELATIVE_PATH} cannot choose its own environment, so 'environment:' has no effect. ` +
+        `Name one per run with --environment or ${ENVIRONMENT_VARIABLE}.`,
+    );
+    delete merged.environment;
+  }
 
   const parts = [
     ...(environment !== undefined ? [`environment "${environment}"`] : []),

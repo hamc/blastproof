@@ -23,7 +23,6 @@ const envMappedInputs: Record<string, string> = {
   model: 'BLASTPROOF_LLM_MODEL',
   'llm-base-url': 'BLASTPROOF_LLM_BASE_URL',
   url: 'BLASTPROOF_BASE_URL',
-  environment: 'BLASTPROOF_ENVIRONMENT',
 };
 
 async function optionsOf(command: string): Promise<string[]> {
@@ -121,6 +120,46 @@ describe('action.yml', () => {
       expect(used.length).toBeGreaterThan(0);
       expect(used.filter((flag) => !flags.has(flag))).toEqual([]);
     });
+  });
+});
+
+describe('the environment input (design name-the-environments-a-suite-runs-in, D4)', () => {
+  /** Runs the action's own script with a stub CLI on the path, and returns the arguments it was given. */
+  async function argsFor(command: string, environment: string): Promise<string> {
+    const manifest = parse(await readFile(path.join(root, 'action.yml'), 'utf8')) as {
+      runs: { steps: { id?: string; run?: string }[] };
+    };
+    const inputs: Record<string, string> = { command, base: 'main', junit: 'j.xml' };
+    const script = manifest.runs.steps
+      .find((step) => step.id === 'run')!
+      .run!.replace(/\$\{\{ inputs\.([a-z-]+) \}\}/g, (_, name: string) => inputs[name] ?? '');
+    // GitHub's own flags for `shell: bash`, so a test that is false cannot end the script unnoticed.
+    const { stdout } = await run('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', `blastproof() { echo "GOT $*"; }\n${script}`], {
+      env: { ...process.env, GITHUB_OUTPUT: '/dev/null', BLASTPROOF_ACTION_ENVIRONMENT: environment },
+    });
+    return stdout.split('\n').find((line) => line.startsWith('GOT '))!;
+  }
+
+  it.each(['run', 'test', 'plan'])('reaches `%s` as a flag, and is absent when unset', async (command) => {
+    expect(await argsFor(command, 'staging')).toMatch(new RegExp(`^GOT ${command} .*--environment staging$`));
+    expect(await argsFor(command, '')).not.toContain('--environment');
+  });
+
+  it('leaves the BLASTPROOF_ENVIRONMENT of the job alone', async () => {
+    expect(await readFile(path.join(root, 'action.yml'), 'utf8')).not.toMatch(/^\s*BLASTPROOF_ENVIRONMENT:/m);
+  });
+});
+
+describe('--environment on the built CLI', () => {
+  it.each([
+    ['run', '--dry-run'],
+    ['plan', '--route', '/', '--dry-run'],
+    ['test'],
+  ])('is handed on by `%s`', async (...args) => {
+    // A name the config lacks is refused only by a command that was given it.
+    const failed = await run(process.execPath, [cli, ...args, '--environment', 'nowhere'], { cwd: root }).catch((e) => e);
+    expect(failed.code).toBe(2);
+    expect(failed.stderr).toContain('Unknown environment "nowhere" (from --environment)');
   });
 });
 
