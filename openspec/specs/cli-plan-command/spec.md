@@ -3,7 +3,9 @@
 ## Purpose
 
 The `plan` command surface: which routes get drafts, whether drafts are previewed or persisted, and how the outcome is reported.
+
 ## Requirements
+
 ### Requirement: Plan from the diff
 The `plan` command SHALL support `--base <ref>` (default `main`), computing the diff and affected routes exactly as `run --impacted` does, and generating a test draft for each affected route that no existing test covers.
 
@@ -80,3 +82,9 @@ The `plan` command SHALL support `--dry-run`, printing the routes it would gener
 - **WHEN** a dry run is requested and no provider key is configured
 - **THEN** the command still succeeds, because it needs no provider
 
+### Requirement: Environment selection
+The `plan` command SHALL support `--environment <name>`, with the meaning it carries on `run`.
+
+#### Scenario: Plan against staging
+- **WHEN** the user runs `blastproof plan --route /cart --environment staging`
+- **THEN** the route is loaded from staging's `base_url`
