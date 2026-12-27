@@ -259,6 +259,7 @@ function options(auth: AuthConfig, brain: AgentBrain = stubBrain(), browser?: Br
   return {
     auth,
     cwd: dir,
+    environment: undefined,
     baseUrl: 'http://localhost:4173',
     browser: browser ?? fakeBrowser().browser,
     brain,
@@ -671,6 +672,36 @@ describe('authenticate: caching', () => {
 
     const written = await readFile(path.join(dir, AUTH_STATE_RELATIVE_PATH), 'utf8');
     expect(JSON.parse(written)).toEqual(CAPTURED);
+  });
+});
+
+describe('authenticate: a cached session belongs to its environment', () => {
+  const file = () => path.join(dir, AUTH_STATE_RELATIVE_PATH);
+  const cached = { steps: ['sign in'], cache: true };
+
+  it('records the environment and reuses the session only there', async () => {
+    await authenticate({ ...options(cached), environment: 'staging' });
+    expect(JSON.parse(await readFile(file(), 'utf8'))).toEqual({ ...CAPTURED, environment: 'staging' });
+
+    const same = fakeBrowser();
+    const session = await authenticate({ ...options(cached, stubBrain(), same.browser), environment: 'staging' });
+    expect(same.contexts).toHaveLength(0);
+    // Playwright must not be handed a field of ours.
+    expect(session.storageState).toEqual(CAPTURED);
+
+    const other = fakeBrowser();
+    await authenticate({ ...options(cached, stubBrain(), other.browser), environment: 'preview' });
+    expect(other.contexts).toHaveLength(1);
+  });
+
+  it('does not carry a named environment into a run that names none, or back', async () => {
+    await authenticate({ ...options(cached), environment: 'staging' });
+    const none = fakeBrowser();
+    await authenticate(options(cached, stubBrain(), none.browser));
+    expect(none.contexts).toHaveLength(1);
+    const named = fakeBrowser();
+    await authenticate({ ...options(cached, stubBrain(), named.browser), environment: 'staging' });
+    expect(named.contexts).toHaveLength(1);
   });
 });
 

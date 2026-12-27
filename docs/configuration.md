@@ -8,6 +8,7 @@ except `base_url` — each section below says what happens when you leave it out
 
 - [Precedence](#precedence)
 - [`base_url`](#base_url)
+- [`environments` — one suite, several places to run](#environments--one-suite-several-places-to-run)
 - [`llm` — provider, model, key](#llm--provider-model-key)
 - [`browser` — waiting, snapshots and devices](#browser--waiting-snapshots-and-devices)
 - [`concurrency` — running tests at once](#concurrency--running-tests-at-once)
@@ -28,6 +29,7 @@ file edit, and a single invocation can override the CI job.
 | variable | overrides |
 | --- | --- |
 | `BLASTPROOF_BASE_URL` | `base_url` — the app under test |
+| `BLASTPROOF_ENVIRONMENT` | nothing by itself: it selects a name under [`environments`](#environments--one-suite-several-places-to-run) |
 | `BLASTPROOF_LLM_PROVIDER` | `anthropic` \| `openai` \| `ollama` |
 | `BLASTPROOF_LLM_MODEL` | the model name |
 | `BLASTPROOF_LLM_BASE_URL` | the provider endpoint — *not* the app |
@@ -54,6 +56,51 @@ base_url: http://localhost:4173
 
 `--url` overrides it for one invocation, which is how you point a run at a pull
 request preview deployment without touching the file.
+
+## `environments` — one suite, several places to run
+
+A local server while developing, a preview on the pull request, staging before a
+release. Name each one and choose it per run:
+
+```yaml
+base_url: http://localhost:4173
+
+environments:
+  staging:
+    base_url: https://staging.example.com
+    allowed_origins:
+      - https://login.example.com
+    auth:
+      steps:
+        - navigate to /login
+        - fill the email field with {{env.STAGING_EMAIL}}
+        - fill the password field with {{env.STAGING_PASSWORD}}
+        - submit the login form
+```
+
+```bash
+blastproof run --environment staging
+BLASTPROOF_ENVIRONMENT=staging blastproof run   # the same, for a CI job
+```
+
+- An environment sets `base_url`, and may set `allowed_origins` and `auth`. Each
+  one it sets **replaces** the top-level setting whole, never merges into it, and
+  one it leaves out keeps the top-level value. So an environment with no `auth:`
+  signs in with the top-level one: check that those credentials belong there. An
+  environment cannot turn the top-level `auth:` off. If one of your places has no
+  login, keep `auth:` out of the top level and give it to the others.
+- With no name given, nothing under `environments:` is used.
+- A name the file does not define stops the run before anything is spent. It
+  never falls back to the top-level `base_url`.
+- An environment is part of the file, so the [precedence](#precedence) above
+  holds: `BLASTPROOF_BASE_URL` and `--url` still win over its `base_url`.
+- The first line of the run prints `environment=staging` beside the URL.
+- With `auth.cache`, a session is reused only in the environment it was captured
+  in. One is kept at a time, so switching environments signs in again.
+
+Data that differs, such as an account or a promo code, goes in `{{env.VAR}}`
+placeholders: set each variable in the shell or the CI job that names the
+environment.
 
 ## `llm` — provider, model, key
 

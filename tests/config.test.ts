@@ -611,3 +611,100 @@ describe('replay (replay-the-actions-of-a-passing-step)', () => {
     await expect(loadConfig(dir)).rejects.toThrow(/BLASTPROOF_REPLAY/);
   });
 });
+
+describe('environments (name-the-environments-a-suite-runs-in)', () => {
+  const FILE = `base_url: http://localhost:4173
+allowed_origins: ["https://pay.example.com"]
+auth:
+  steps: [sign in locally]
+max_retries_per_step: 2
+environments:
+  staging:
+    base_url: https://staging.example.com
+    allowed_origins: ["https://login.example.com"]
+    auth:
+      headers: { Authorization: "Bearer {{env.STAGING_TOKEN}}" }
+  preview:
+    base_url: https://preview.example.com
+`;
+
+  it('uses nothing under environments: when none is named', async () => {
+    await writeConfig(FILE);
+    const config = await loadConfig(dir, {});
+    expect(config.base_url).toBe('http://localhost:4173');
+    expect(config.environment).toBeUndefined();
+  });
+
+  it('replaces each setting the environment gives, whole', async () => {
+    await writeConfig(FILE);
+    const config = await loadConfig(dir, {}, 'staging');
+    expect(config.environment).toBe('staging');
+    expect(config.base_url).toBe('https://staging.example.com');
+    expect(config.allowed_origins).toEqual(['https://login.example.com']);
+    // Merged, this would be two strategies at once.
+    expect(config.auth?.steps).toBeUndefined();
+    expect(config.auth?.headers).toEqual({ Authorization: 'Bearer {{env.STAGING_TOKEN}}' });
+    expect(config.max_retries_per_step).toBe(2);
+  });
+
+  it('keeps the top-level settings the environment leaves out', async () => {
+    await writeConfig(FILE);
+    const config = await loadConfig(dir, {}, 'preview');
+    expect(config.auth?.steps).toEqual(['sign in locally']);
+    expect(config.allowed_origins).toEqual(['https://pay.example.com']);
+  });
+
+  it('is selected by the variable, and the flag wins over it', async () => {
+    await writeConfig(FILE);
+    expect((await loadConfig(dir, { BLASTPROOF_ENVIRONMENT: 'staging' })).environment).toBe('staging');
+    expect((await loadConfig(dir, { BLASTPROOF_ENVIRONMENT: 'staging' }, 'preview')).environment).toBe('preview');
+    expect((await loadConfig(dir, { BLASTPROOF_ENVIRONMENT: '' })).environment).toBeUndefined();
+  });
+
+  it('loses its base_url to BLASTPROOF_BASE_URL', async () => {
+    await writeConfig(FILE);
+    const config = await loadConfig(dir, { BLASTPROOF_BASE_URL: 'https://pr-42.example.com' }, 'staging');
+    expect(config.base_url).toBe('https://pr-42.example.com');
+    expect(config.environment).toBe('staging');
+  });
+
+  it('refuses a name the file does not define, listing the ones it does', async () => {
+    await writeConfig(FILE);
+    await expect(loadConfig(dir, { BLASTPROOF_ENVIRONMENT: 'prod' })).rejects.toThrow(
+      /Unknown environment "prod" \(from BLASTPROOF_ENVIRONMENT\).*staging, preview/,
+    );
+    await expect(loadConfig(dir, {}, '')).rejects.toThrow(/Unknown environment "" \(from --environment\)/);
+    await expect(loadConfig(dir, {}, 'toString')).rejects.toThrow(/Unknown environment/);
+  });
+
+  it('says so when the file defines none', async () => {
+    await writeConfig('base_url: http://localhost:4173\n');
+    await expect(loadConfig(dir, {}, 'staging')).rejects.toThrow(/defines none/);
+  });
+
+  it('validates every environment, selected or not', async () => {
+    await writeConfig(`${FILE}  broken:\n    base_url: nowhere\n`);
+    await expect(loadConfig(dir, {})).rejects.toThrow(/environments\.broken\.base_url/);
+    await writeConfig(`${FILE}  broken:\n    allowed_origins: ["https://x.example.com"]\n`);
+    await expect(loadConfig(dir, {})).rejects.toThrow(/environments\.broken\.base_url/);
+  });
+
+  it('names a key an environment cannot set, and not the environment itself', () => {
+    expect(
+      findUnknownConfigKeys({
+        base_url: 'http://x',
+        environments: { staging: { base_url: 'http://y', replay: true, auth: { stesp: [] } } },
+      }),
+    ).toEqual(['environments.staging.replay', 'environments.staging.auth.stesp']);
+  });
+});
+
+it('says a file cannot choose its own environment', async () => {
+  vi.restoreAllMocks(); // earlier tests in this file leave their spies on
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  await writeConfig('base_url: http://localhost:4173\nenvironment: staging\n');
+  expect((await loadConfig(dir, {})).environment).toBeUndefined();
+  expect(warn.mock.calls.flat().join()).toMatch(/cannot choose its own environment.*--environment/);
+  expect(warn).toHaveBeenCalledTimes(1);
+  warn.mockRestore();
+});

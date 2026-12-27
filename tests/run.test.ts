@@ -485,6 +485,19 @@ describe('config precedence: flag > env > file', () => {
     expect(out()).toContain('base_url=http://localhost:4173');
   });
 
+  it('prints the named environment it runs in, and refuses one the config lacks', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    const file = path.join(dir, '.blastproof', 'config.yaml');
+    const before = await readFile(file, 'utf8');
+    await writeFile(file, `${before}\nenvironments:\n  staging:\n    base_url: https://staging.example.com\n`);
+
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true, environment: 'staging' })).toBe(EXIT_OK);
+    expect(out()).toContain('environment=staging, base_url=https://staging.example.com');
+
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true, environment: 'prod' })).toBe(EXIT_USAGE);
+    expect(errors.join('\n')).toContain('Unknown environment "prod"');
+  });
+
   it('lets the environment beat the file', async () => {
     await writeProject({ 'cart.yaml': CART_TEST });
 

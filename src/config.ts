@@ -254,6 +254,17 @@ export function findInvertedRouteEntries(routes: Record<string, string[]>): Inve
   return inverted;
 }
 
+/**
+ * One named place the suite can run (design name-the-environments-a-suite-runs-in,
+ * D1): the settings that differ between a local server, a preview and staging.
+ * Each one given replaces the top-level setting whole, and one left out keeps it.
+ */
+const environmentSchema = z.object({
+  base_url: z.string().url(),
+  allowed_origins: z.array(z.string().url()).optional(),
+  auth: authSchema.optional(),
+});
+
 const configSchema = z.object({
   base_url: z.string().url(),
   llm: llmSchema.default({}),
@@ -304,9 +315,17 @@ const configSchema = z.object({
     .default(false),
   budget: budgetSchema.optional(),
   first_judge: firstJudgeSchema.optional(),
+  /** Named environments, one of them selected per run by `--environment` (design D1). */
+  environments: z.record(z.string().min(1), environmentSchema).optional(),
 });
 
-export type BlastproofConfig = z.infer<typeof configSchema>;
+export type BlastproofConfig = z.infer<typeof configSchema> & {
+  /**
+   * The name of the environment this configuration was resolved for. Set by
+   * `loadConfig`, never read from the file.
+   */
+  environment?: string;
+};
 export type LlmConfig = BlastproofConfig['llm'];
 export type BrowserConfig = BlastproofConfig['browser'];
 export type AuthConfig = NonNullable<BlastproofConfig['auth']>;
@@ -388,6 +407,41 @@ export function applyEnvOverrides(
   return { data: merged, applied };
 }
 
+/** Selects a named environment; the `--environment` flag wins over it (design D2). */
+export const ENVIRONMENT_VARIABLE = 'BLASTPROOF_ENVIRONMENT';
+
+/**
+ * Lays the named environment's settings over the parsed file, before the
+ * `BLASTPROOF_*` overrides, which win over the file whatever part of it a value
+ * came from (design D2). An unknown name is an error: falling back to the
+ * top-level settings would run the suite against the wrong application.
+ */
+function applyEnvironment(data: unknown, name: string, from: string): Record<string, unknown> {
+  const file = data && typeof data === 'object' ? (data as Record<string, unknown>) : {};
+  const declared =
+    file.environments && typeof file.environments === 'object' && !Array.isArray(file.environments)
+      ? (file.environments as Record<string, unknown>)
+      : {};
+  if (!Object.hasOwn(declared, name)) {
+    const names = Object.keys(declared);
+    throw new ConfigError(
+      `Unknown environment "${name}" (from ${from}). ` +
+        (names.length > 0
+          ? `${CONFIG_RELATIVE_PATH} defines: ${names.join(', ')}.`
+          : `${CONFIG_RELATIVE_PATH} defines none; add it under environments:, with a base_url.`),
+    );
+  }
+  const chosen = declared[name];
+  // Anything but a map is the schema's to report, with the path of the entry.
+  if (!chosen || typeof chosen !== 'object' || Array.isArray(chosen)) return file;
+  const merged = { ...file };
+  for (const key of Object.keys(environmentSchema.shape)) {
+    const value = (chosen as Record<string, unknown>)[key];
+    if (value !== undefined) merged[key] = value;
+  }
+  return merged;
+}
+
 /** The override for `llm.headers`, set apart from `ENV_OVERRIDES` because its value is JSON, not text. */
 export const LLM_HEADERS_VARIABLE = 'BLASTPROOF_LLM_HEADERS';
 
@@ -445,6 +499,12 @@ function unwrapToObjectSchema(schema: z.ZodTypeAny): z.ZodObject<z.ZodRawShape> 
   return current instanceof z.ZodObject ? current : undefined;
 }
 
+/** The section schema under each name when `schema` is the `environments:` map, or `undefined`. */
+function environmentsOf(schema: z.ZodTypeAny): z.ZodTypeAny | undefined {
+  const inner = schema instanceof z.ZodOptional ? schema.unwrap() : schema;
+  return inner instanceof z.ZodRecord && inner.valueSchema === environmentSchema ? environmentSchema : undefined;
+}
+
 /**
  * Finds keys present in `data` that `schema` does not recognise, recursing into
  * nested sections (`llm`, `browser`, `budget`, `auth`, `first_judge` — design task 3.2) so a key
@@ -458,8 +518,14 @@ export function findUnknownConfigKeys(
   schema: z.ZodTypeAny = configSchema,
   path: string[] = [],
 ): string[] {
+  if (data === null || typeof data !== 'object' || Array.isArray(data)) return [];
+  // `environments:` is a map of names to sections: a name is the user's, a key inside is ours.
+  const section = environmentsOf(schema);
+  if (section) {
+    return Object.entries(data).flatMap(([name, value]) => findUnknownConfigKeys(value, section, [...path, name]));
+  }
   const object = unwrapToObjectSchema(schema);
-  if (!object || data === null || typeof data !== 'object' || Array.isArray(data)) return [];
+  if (!object) return [];
 
   const shape = object.shape;
   const warnings: string[] = [];
@@ -482,6 +548,8 @@ export function findUnknownConfigKeys(
 export async function loadConfig(
   cwd: string = process.cwd(),
   env: Record<string, string | undefined> = process.env,
+  /** `--environment`; absent, `BLASTPROOF_ENVIRONMENT` decides (design D2). */
+  environmentFlag?: string,
 ): Promise<BlastproofConfig> {
   const configPath = path.join(cwd, CONFIG_RELATIVE_PATH);
 
@@ -503,12 +571,32 @@ export async function loadConfig(
     throw new ConfigError((error as Error).message);
   }
 
+  // An empty variable counts as unset, as it does for every override; an empty
+  // flag was typed, so it is an unknown name.
+  const environment = environmentFlag ?? (env[ENVIRONMENT_VARIABLE] || undefined);
+  if (environment !== undefined) {
+    data = applyEnvironment(
+      data,
+      environment,
+      environmentFlag !== undefined ? '--environment' : ENVIRONMENT_VARIABLE,
+    );
+  }
+
   const { data: merged, applied } = applyEnvOverrides(data ?? {}, env);
 
-  const source =
-    applied.length > 0
-      ? `${CONFIG_RELATIVE_PATH} (with overrides from ${applied.join(', ')})`
-      : CONFIG_RELATIVE_PATH;
+  if (environment === undefined && Object.hasOwn(merged, 'environment')) {
+    console.warn(
+      `warning: ${CONFIG_RELATIVE_PATH} cannot choose its own environment, so 'environment:' has no effect. ` +
+        `Name one per run with --environment or ${ENVIRONMENT_VARIABLE}.`,
+    );
+    delete merged.environment;
+  }
+
+  const parts = [
+    ...(environment !== undefined ? [`environment "${environment}"`] : []),
+    ...(applied.length > 0 ? [`with overrides from ${applied.join(', ')}`] : []),
+  ];
+  const source = parts.length > 0 ? `${CONFIG_RELATIVE_PATH} (${parts.join(', ')})` : CONFIG_RELATIVE_PATH;
 
   const result = configSchema.safeParse(merged);
   if (!result.success) {
@@ -527,5 +615,5 @@ export async function loadConfig(
     );
   }
 
-  return result.data;
+  return environment === undefined ? result.data : { ...result.data, environment };
 }

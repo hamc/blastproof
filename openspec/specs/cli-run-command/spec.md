@@ -337,3 +337,10 @@ After the failed tests, the summary SHALL list each test with a recovered step, 
 #### Scenario: The score
 - **WHEN** a test passes with a recovered step
 - **THEN** its weight in the score is the same as a test that passed without one
+
+### Requirement: Environment selection
+The `run` command SHALL support `--environment <name>`, running in that named environment of the configuration, and SHALL print the name beside the base URL in the run's first line and in a dry run.
+
+#### Scenario: Run against staging
+- **WHEN** the user runs `blastproof run --environment staging`
+- **THEN** the output names `staging` and its URL, and navigation resolves against that URL

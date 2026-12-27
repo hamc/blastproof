@@ -18,6 +18,8 @@ export interface TestOptions extends BudgetFlags {
   base?: string;
   /** Overrides config base_url for this run only. */
   url?: string;
+  /** Runs in this named environment of the config (`--environment`). */
+  environment?: string;
   /** Minimum weighted score; replaces the all-must-pass rule when given. */
   minScore?: number;
   junit?: string | boolean;
@@ -54,7 +56,10 @@ export async function testCommand(options: TestOptions): Promise<number> {
   // two allowances, not one bound. Resolved once, here, and handed to both.
   let config: BlastproofConfig;
   try {
-    config = applyUrlOverride(await loadConfig(options.cwd), options.url);
+    config = applyUrlOverride(
+      await loadConfig(options.cwd, process.env, options.environment),
+      options.url,
+    );
   } catch (error) {
     if (error instanceof ConfigError) {
       console.error(`error: ${error.message}`);
@@ -71,6 +76,7 @@ export async function testCommand(options: TestOptions): Promise<number> {
     impacted: true,
     base: options.base,
     url: options.url,
+    environment: options.environment,
     minScore: options.minScore,
     junit: options.junit,
     html: options.html,
@@ -86,6 +92,7 @@ export async function testCommand(options: TestOptions): Promise<number> {
     cwd: options.cwd,
     base: options.base,
     url: options.url,
+    environment: options.environment,
     write: options.write,
     budget,
   });

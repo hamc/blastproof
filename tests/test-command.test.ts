@@ -165,6 +165,21 @@ describe('testCommand', () => {
     expect(out()).toContain('Draft: affected routes no test covers');
   });
 
+  it('runs both phases in the named environment', async () => {
+    await writeProject({ 'cart.yaml': CART_TEST });
+    const file = path.join(dir, '.blastproof', 'config.yaml');
+    await writeFile(
+      file,
+      `${await readFile(file, 'utf8')}environments:\n  staging:\n    base_url: https://staging.example.com\n`,
+    );
+    getChangedFilesMock.mockResolvedValue(['src/cart/discount.ts', 'src/settings/flags.ts']);
+
+    expect(await testCommand({ cwd: dir, environment: 'staging' })).toBe(EXIT_OK);
+
+    expect(executeTestMock.mock.calls[0]?.[2]).toMatchObject({ baseUrl: 'https://staging.example.com' });
+    expect(generateForRouteMock.mock.calls[0]?.[1]).toMatchObject({ baseUrl: 'https://staging.example.com' });
+  });
+
   it('exits 0 and does nothing when the diff affects no mapped route', async () => {
     await writeProject({ 'cart.yaml': CART_TEST });
     getChangedFilesMock.mockResolvedValue(['docs/guide.md']);

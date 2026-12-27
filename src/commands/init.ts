@@ -38,6 +38,14 @@ routes:
   "src/auth/**": ["/login"]
   "src/cart/**": ["/cart", "/checkout"]
 
+# Optional: named places this suite can run, chosen with \`--environment staging\` or
+# BLASTPROOF_ENVIRONMENT. What an entry sets replaces the setting above; the rest stays.
+# environments:
+#   staging:
+#     base_url: https://staging.example.com
+#     allowed_origins: ["https://login.example.com"]
+#     auth: { storage_state: .blastproof/auth.json }
+
 # Files knowingly irrelevant to any route. Nothing is ignored by default: a file
 # nobody has classified is exactly the risk \`--fail-on-unmapped\` exists to surface,
 # so the list is yours to state rather than ours to guess.
@@ -74,6 +82,7 @@ routes:
 # to commit a provider choice just to configure a pipeline. Precedence is
 # CLI flag > environment > this file.
 #   BLASTPROOF_BASE_URL          the app under test
+#   BLASTPROOF_ENVIRONMENT       a name under environments:
 #   BLASTPROOF_LLM_PROVIDER      anthropic | openai | ollama
 #   BLASTPROOF_LLM_MODEL
 #   BLASTPROOF_LLM_BASE_URL      the provider endpoint (not the app)
