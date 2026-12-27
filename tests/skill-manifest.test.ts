@@ -293,7 +293,7 @@ describe('the blastproof skill', () => {
         (file) => commandLines(sources.get(file) ?? '', file).length > 0,
       );
       expect(invocations.length).toBeGreaterThan(5);
-      expect(perFile.map(rel)).toContain('skills/blastproof/SKILL.md');
+      expect(perFile.map(rel)).toContain(path.join('skills', 'blastproof', 'SKILL.md'));
     });
 
     it('sits in a document whose fences pair, so no block silently stops being scanned', () => {

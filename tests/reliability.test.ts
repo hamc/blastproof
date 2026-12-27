@@ -110,7 +110,7 @@ describe('scoring (design measure-verdict-reliability, D3)', () => {
   it('reads the report the CLI writes: file, summary, status and failing step, unescaped', () => {
     const [testcase] = junit(result('failed', { failedStep: 'verify "A & B" <shown>', reason: 'no' }));
     expect(testcase).toEqual({
-      file: '.blastproof/tests/cart-discount.yaml',
+      file: path.join('.blastproof', 'tests', 'cart-discount.yaml'),
       summary: 'Promo code SAVE20 applies a 20% discount in the cart',
       status: 'failed',
       failedStep: 'verify "A & B" <shown>',
