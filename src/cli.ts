@@ -88,6 +88,7 @@ program
   )
   .option('--junit [path]', 'write a JUnit XML report (default: .blastproof/reports/<session>/junit.xml)')
   .option('--html [path]', 'write a self-contained HTML report (default: .blastproof/reports/<session>/report.html)')
+  .option('--json [path]', 'write the run as JSON for a coding agent or a script (default: .blastproof/reports/run.json)')
   .option('--fail-on-unmapped', 'fail when a changed file matches no routes: or ignore: glob')
   .option('--fail-on-authoring', 'fail when a step enters a value but names none (warns by default)')
   .option('--replay', 'replay the actions of steps that passed last time instead of asking the model (overrides config)')
@@ -125,6 +126,7 @@ program
       minScore?: number;
       junit?: string | boolean;
       html?: string | boolean;
+      json?: string | boolean;
       failOnUnmapped?: boolean;
       failOnAuthoring?: boolean;
       concurrency?: number;
@@ -147,6 +149,7 @@ program
           minScore: options.minScore,
           junit: options.junit,
           html: options.html,
+          json: options.json,
           failOnUnmapped: options.failOnUnmapped,
           failOnAuthoring: options.failOnAuthoring,
           concurrency: options.concurrency,
@@ -234,6 +237,7 @@ program
   )
   .option('--junit [path]', 'write a JUnit XML report (default: .blastproof/reports/<session>/junit.xml)')
   .option('--html [path]', 'write a self-contained HTML report (default: .blastproof/reports/<session>/report.html)')
+  .option('--json [path]', 'write the run as JSON for a coding agent or a script (default: .blastproof/reports/run.json)')
   .option('--write', 'persist generated drafts under .blastproof/tests/ instead of previewing them')
   .option('--fail-on-unmapped', 'fail when a changed file matches no routes: or ignore: glob')
   .option('--fail-on-authoring', 'fail when a step enters a value but names none (warns by default)')
@@ -262,6 +266,7 @@ program
       minScore?: number;
       junit?: string | boolean;
       html?: string | boolean;
+      json?: string | boolean;
       write?: boolean;
       failOnUnmapped?: boolean;
       failOnAuthoring?: boolean;
@@ -279,6 +284,7 @@ program
           minScore: options.minScore,
           junit: options.junit,
           html: options.html,
+          json: options.json,
           write: options.write,
           failOnUnmapped: options.failOnUnmapped,
           failOnAuthoring: options.failOnAuthoring,

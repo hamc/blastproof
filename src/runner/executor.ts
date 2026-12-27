@@ -121,6 +121,19 @@ export interface StepResult {
    * show-a-step-that-recovered, D1/D2). Absent otherwise.
    */
   recovered?: { attempts: number; first: string };
+  /**
+   * What the agent did in a step that failed, in order, masked (design
+   * a-run-a-program-can-read, D3). Absent on a step that passed.
+   */
+  actions?: StepAction[];
+}
+
+export interface StepAction {
+  /** As the log prints it: `click button "Place order"`. */
+  action: string;
+  /** What an assertion claimed. */
+  expectation?: string;
+  result: string;
 }
 
 export interface TestResult {
@@ -532,6 +545,7 @@ async function runTest(
     ...test.steps.map((step) => ({ step, setup: false })),
   ];
 
+  let stepActions: StepAction[] = [];
   const emitAction = (index: number, action: AgentAction, result: string): void => {
     // The payload may contain substituted secrets — mask before it reaches any output channel.
     const maskedAction: AgentAction = {
@@ -540,6 +554,12 @@ async function runTest(
       reasoning: mask(action.reasoning),
       expectation: action.expectation === undefined ? undefined : mask(action.expectation),
     };
+    // The target too: its name is read off a masked snapshot, but unescaped.
+    stepActions.push({
+      action: mask(describeAction(maskedAction)),
+      ...(maskedAction.expectation === undefined ? {} : { expectation: maskedAction.expectation }),
+      result: mask(result),
+    });
     onEvent({ type: 'action', index, action: maskedAction, result: mask(result) });
   };
 
@@ -574,6 +594,7 @@ async function runTest(
     const step = withNextCheck(written, following?.setup === setup ? following.step : undefined);
     const stepStartedAt = Date.now();
     reports.startStep(written);
+    stepActions = [];
     onEvent({ type: 'step-start', index, total: allSteps.length, step: mask(written), setup });
 
     let iterations = 0;
@@ -1361,6 +1382,7 @@ async function runTest(
       durationMs: Date.now() - stepStartedAt,
       ...(decidedBy ? { decidedBy } : {}),
       ...(status === 'passed' && failuresOnPage > 0 ? { recovered: { attempts: failuresOnPage, first: firstFailure! } } : {}),
+      ...(status === 'failed' && stepActions.length > 0 ? { actions: stepActions } : {}),
     });
     onEvent({ type: 'step-end', index, status, reason: stepFailedReason });
 

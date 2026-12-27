@@ -25,6 +25,7 @@ Common flags — `blastproof <command> --help` has the full list:
 | `--fail-on-unmapped` | Fail when a changed file matches no `routes:` or `ignore:` glob |
 | `--fail-on-authoring` | Fail when a step enters a value but names none (warns by default) |
 | `--junit [path]` · `--html [path]` | Write reports |
+| `--json [path]` | Write the run [as JSON](#a-run-a-program-can-read), for a coding agent or a script |
 | `--concurrency <n>` | Run tests at once — [when that is safe](./configuration.md#concurrency--running-tests-at-once) |
 | `--replay` · `--no-replay` | Replay the actions of steps that passed last time instead of asking the model, or ask it for everything — [what that changes](./configuration.md#replay--repeating-what-passed-last-time) |
 | `--write` | `plan` only — persist drafts instead of previewing |
@@ -108,6 +109,50 @@ That one is a finding: the link to `/login` landed on the home page, and the age
 The calls that *choose* an action, and the one that drafts a test, are deliberately left free — that latitude is what re-resolves a control after a redesign instead of failing on it.
 
 Wiring this into a pipeline, with the gating patterns worth knowing: [Running in CI](./ci.md). The Action is listed on the GitHub Marketplace as [blastproof e2e AI testing](https://github.com/marketplace/actions/blastproof-e2e-ai-testing).
+
+## A run a program can read
+
+`run --json` and `test --json` write the run to `.blastproof/reports/run.json`, or to the path you give:
+
+```json
+{
+  "version": 1,
+  "outcome": "failed",
+  "exitCode": 1,
+  "score": 60,
+  "impact": {
+    "base": "main",
+    "changedFiles": ["src/lib/money.ts"],
+    "unclassifiedFiles": [
+      {
+        "file": "src/lib/money.ts",
+        "reaches": [{ "importedBy": ["src/lib/total.ts", "src/cart/page.tsx"], "routes": ["/cart"] }]
+      }
+    ],
+    "routes": [{ "route": "/cart", "covered": true }]
+  },
+  "tests": [
+    {
+      "file": ".blastproof/tests/checkout.yaml",
+      "summary": "Guest checks out",
+      "status": "failed",
+      "failedStep": "verify the page confirms the order",
+      "reason": "assertion failed: The page still shows the checkout form",
+      "browserReported": ["earlier, in \"place the order\": POST http://localhost:3000/api/orders answered 500"],
+      "screenshot": ".blastproof/reports/2026-12-27T12-00-00/guest-checks-out-checkout-yaml.png"
+    }
+  ]
+}
+```
+
+The example is shortened: a test also has its steps, and the failed step has the agent's actions with their results.
+
+- `outcome` is the exit code in a word: `passed`, `failed`, `incomplete` (a budget or the model provider stopped the run) or `error` (exit 2, with the reason in `errors`). With `--min-score` a run can pass with a failed test in it.
+- The file is written as `unfinished` when the run starts and again when it ends, so it never holds an earlier run's results. A flag the CLI does not know ends the command before that.
+- With `--dry-run` it has `selected` and `maxModelCalls`, and needs no key and no browser.
+- `test --json` describes the tests it ran, not the drafts it wrote.
+- A field that does not apply is absent. New fields can appear; `version` goes up when an existing one changes meaning or goes away.
+- Secrets are masked as in the other reports. Screenshots cannot be: `screenshotMayShowSecrets` is there when the run held an `{{env.*}}` value.
 
 ## Without a browser or a key
 

@@ -123,8 +123,10 @@ Curate `app-load.yaml` too, or delete it. `init` scaffolds it with a single step
 Fix them, then run:
 
 ```
-blastproof run
+blastproof run --json
 ```
+
+Read the result from `.blastproof/reports/run.json`; `references/cli.md` says what is in it.
 
 Present the test files and the result. Do not commit.
 

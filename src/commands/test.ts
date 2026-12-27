@@ -1,4 +1,5 @@
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
+import { jsonTarget, newRecord, renderJson, writeJson } from '../report/json.js';
 import { formatSpendLine } from '../report/score.js';
 import { RunBudget } from '../runner/budget.js';
 import { planCommand } from './plan.js';
@@ -24,6 +25,8 @@ export interface TestOptions extends BudgetFlags {
   minScore?: number;
   junit?: string | boolean;
   html?: string | boolean;
+  /** The verify phase as JSON; the drafts are not in it. */
+  json?: string | boolean;
   /** Persist generated drafts instead of previewing them. */
   write?: boolean;
   /** Fail when a changed file, committed or not, matches neither routes: nor ignore:. */
@@ -63,6 +66,13 @@ export async function testCommand(options: TestOptions): Promise<number> {
   } catch (error) {
     if (error instanceof ConfigError) {
       console.error(`error: ${error.message}`);
+      // `run` never starts, so its report is written here: the file must not
+      // still hold the last run's (design a-run-a-program-can-read, D2).
+      if (options.json) {
+        const record = newRecord(options);
+        record.errors.push(error.message);
+        await writeJson(jsonTarget(options.json, options.cwd), renderJson(record, EXIT_USAGE, options.cwd));
+      }
       return EXIT_USAGE;
     }
     throw error;
@@ -80,6 +90,7 @@ export async function testCommand(options: TestOptions): Promise<number> {
     minScore: options.minScore,
     junit: options.junit,
     html: options.html,
+    json: options.json,
     failOnUnmapped: options.failOnUnmapped,
     failOnAuthoring: options.failOnAuthoring,
     replay: options.replay,

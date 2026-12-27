@@ -14,6 +14,11 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
   before the check that notices. It never changes a verdict and is not shown to the model. An
   address is printed without its query. For an origin outside `base_url` and `allowed_origins`,
   only the origin, method and status are.
+- **`--json` writes the run for a program to read**
+  ([#236](https://github.com/hamc/blastproof/issues/236)). `run` and `test` write the outcome, what
+  the diff reaches, each test and, for a failed step, what the agent did, to
+  `.blastproof/reports/run.json` or a path of your choice. It works with `--dry-run`, and the agent
+  skill now reads it instead of the terminal text.
 
 ## [0.42.0] — 2026-12-27
 

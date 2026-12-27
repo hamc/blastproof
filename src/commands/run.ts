@@ -29,6 +29,7 @@ import { printPreflightFailures, runPreflight } from '../preflight.js';
 import { renderHtml, writeHtml } from '../report/html.js';
 import { loadReplay, replayFile, replaySummary, saveReplay, stepsToSave } from '../runner/replay.js';
 import { renderJUnit, writeJUnit, type SkippedCase } from '../report/junit.js';
+import { jsonTarget, newRecord, renderJson, writeJson, type RunRecord } from '../report/json.js';
 import { printUncommitted, unclassifiedUncommitted } from '../report/uncommitted.js';
 import { recoveredLines } from '../report/recovered.js';
 import { emitWarning, hiddenDialogWarning, hiddenFrameWarning, type RunWarning } from '../report/warnings.js';
@@ -116,6 +117,8 @@ export interface RunOptions extends TestFilters, BudgetFlags {
   junit?: string | boolean;
   /** Write an HTML report: `true` for the session-directory default, or an explicit path. */
   html?: string | boolean;
+  /** Write the run as JSON: `true` for the fixed default, or an explicit path. */
+  json?: string | boolean;
   /**
    * Fail the run when the diff, or the working tree beside it, contains a file
    * matching neither a `routes:` glob nor an `ignore:` glob
@@ -549,19 +552,20 @@ function reportNearMissedSecrets(variables: string[], warnings: RunWarning[]): v
  * exits non-zero (spec run-budget, design D4), whatever the executed tests scored.
  */
 async function finalize(
-  results: TestResult[],
+  record: RunRecord,
   skipped: SkippedCase[],
   options: RunOptions,
   sessionDir: string,
   secretsHeld: boolean,
   nearMissedSecrets: string[],
-  warnings: RunWarning[],
   durationMs: number,
   unclassified?: Unclassified,
   incomplete?: RunStoppedError,
   spend?: BudgetSpend,
   firstJudgeLog?: FirstJudgeLog,
 ): Promise<number> {
+  const { results, warnings } = record;
+  Object.assign(record, { secretsHeld, spend, incomplete: incomplete?.message });
   if (results.length > 0) printSummary(results);
 
   reportNearMissedSecrets(nearMissedSecrets, warnings);
@@ -577,6 +581,7 @@ async function finalize(
   if (decided.some((by) => by !== undefined)) console.log(replaySummary(decided));
 
   const score = scoreOf(results, incomplete !== undefined);
+  record.score = score;
   console.log(
     incomplete
       ? formatIncompleteLine(score, incomplete.message)
@@ -629,7 +634,7 @@ async function finalize(
   // happened to finish before the stop.
   if (incomplete) return EXIT_FAILED;
 
-  if (reportUnclassified(options, unclassified)) return EXIT_FAILED;
+  if (reportUnclassified(options, unclassified, record)) return EXIT_FAILED;
 
   if (options.minScore !== undefined) {
     return computeScore(results) >= options.minScore ? EXIT_OK : EXIT_FAILED;
@@ -656,21 +661,20 @@ interface Unclassified {
  * true when the run is blocked. Shared with --dry-run, which bypassed it — and a
  * keyless, browserless pre-flight is the worst place for a false green.
  */
-function reportUnclassified(options: RunOptions, unclassified: Unclassified | undefined): boolean {
+function reportUnclassified(options: RunOptions, unclassified: Unclassified | undefined, record: RunRecord): boolean {
   if (!options.failOnUnmapped || !unclassified) return false;
   // A list that could not be read cannot back "nothing is unclassified"
   // (fail-on-unmapped-sees-the-working-tree D3).
   const unreadable = unclassified.unreadable !== undefined;
   if (unreadable) {
-    console.error(`error: --fail-on-unmapped could not read the working tree: ${unclassified.unreadable}`);
+    refuse(record, `--fail-on-unmapped could not read the working tree: ${unclassified.unreadable}`);
     console.error('Run `git status` to see why, or run without --fail-on-unmapped.');
   }
   const { diff, uncommitted } = unclassified;
   if (diff.length + uncommitted.length === 0) return unreadable;
-  console.error(
-    `error: ${diff.length + uncommitted.length} changed file(s) match no routes: or ignore: glob, ` +
-      'so their blast radius is unknown:',
-  );
+  const unknown = `${diff.length + uncommitted.length} changed file(s) match no routes: or ignore: glob, so their blast radius is unknown`;
+  console.error(`error: ${unknown}:`);
+  record.errors.push(unknown);
   for (const file of diff) {
     const routes = unclassified.reaches?.get(file);
     console.error(`  ${file}${routes ? `  (imported from ${routes.join(', ')})` : ''}`);
@@ -752,11 +756,12 @@ function authoringWarning(result: AuthoringResult, cwd: string): RunWarning | un
   };
 }
 
+/** Prints the plan and returns its worst case in model calls. */
 function printDryRun(
   selected: TestFile[],
   config: BlastproofConfig,
   cwd: string,
-): void {
+): number {
   console.log(`\nDry run: ${selected.length} test(s) selected, ${describeRunTarget(config)}`);
   for (const test of selected) {
     console.log(`  ${test.summary} [${test.priority}]${roleTag(test)}${deviceTag(test, config)} (${path.relative(cwd, test.path)})`);
@@ -800,14 +805,47 @@ function printDryRun(
     `Worst case: up to ${ceiling} model call(s) for this selection${authNote} (a maximum, not a prediction).`,
   );
   console.log('Dry run: no browser launched, no LLM calls made.');
+  return ceiling;
 }
 
 /**
- * `blastproof run`: discovery → filters → sequential agentic execution → summary.
+ * `blastproof run`, and its JSON report when one was asked for (design
+ * a-run-a-program-can-read, D2). The report is written before anything else,
+ * as unfinished, and again however the run ends: a reader must never take the
+ * last run's results for this one's, and a path that cannot be written is
+ * better known before the model is paid.
+ */
+export async function runCommand(options: RunOptions): Promise<number> {
+  const record = newRecord(options);
+  if (!options.json) return runTests(options, record);
+  const target = jsonTarget(options.json, options.cwd);
+  const write = (exitCode?: number): Promise<void> => writeJson(target, renderJson(record, exitCode, options.cwd));
+  await write();
+  let exitCode: number;
+  try {
+    exitCode = await runTests(options, record);
+  } catch (error) {
+    record.errors.push(error instanceof Error ? error.message : String(error));
+    await write(EXIT_USAGE);
+    throw error;
+  }
+  await write(exitCode);
+  console.log(`JSON report: ${path.relative(options.cwd, target)}`);
+  return exitCode;
+}
+
+/** Prints an error that ends the run, and keeps it for the report. */
+function refuse(record: RunRecord, message: string): void {
+  console.error(`error: ${message}`);
+  record.errors.push(message);
+}
+
+/**
+ * The run itself: discovery → filters → sequential agentic execution → summary.
  * With --impacted, the diff vs `base` selects only tests covering affected routes.
  * Returns the process exit code: 0 all pass, 1 any failure, 2 usage/config error.
  */
-export async function runCommand(options: RunOptions): Promise<number> {
+async function runTests(options: RunOptions, record: RunRecord): Promise<number> {
   let config: BlastproofConfig;
   try {
     config = applyUrlOverride(
@@ -816,7 +854,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
     );
   } catch (error) {
     if (error instanceof ConfigError) {
-      console.error(`error: ${error.message}`);
+      refuse(record, error.message);
       return EXIT_USAGE;
     }
     throw error;
@@ -824,7 +862,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
 
   // Every warning printed below, kept for the reports (design
   // the-reports-carry-the-warnings, D5).
-  const warnings: RunWarning[] = [];
+  const { warnings } = record;
   // Origins whose frame content a snapshot left out, warned about once each.
   const hiddenFrames = new Set<string>();
   const onHiddenFrame = (origin: string) => hiddenFrames.add(origin);
@@ -839,31 +877,30 @@ export async function runCommand(options: RunOptions): Promise<number> {
   // Without --impacted there is no diff, so nothing is ever classified and the
   // flag would silently pass — the exact false-safe it exists to prevent.
   if (options.failOnUnmapped && !impacted) {
-    console.error(
-      'error: --fail-on-unmapped classifies the files in a diff, so it requires --impacted.',
-    );
+    refuse(record, '--fail-on-unmapped classifies the files in a diff, so it requires --impacted.');
     return EXIT_USAGE;
   }
 
   // Impact analysis fails fast (usage error) before any browser launch.
   let impact: ImpactResult | undefined;
   let unclassified: Unclassified | undefined;
-  let changedCount = 0;
+  let changedFiles: string[] = [];
   if (impacted) {
-    let changedFiles: string[];
     try {
       changedFiles = await getChangedFiles(base, options.cwd);
     } catch (error) {
       if (error instanceof DiffError) {
-        console.error(`error: ${error.message}`);
+        refuse(record, error.message);
         return EXIT_USAGE;
       }
       throw error;
     }
-    const uncommitted = await getUncommittedFiles(options.cwd);
+    const tree = await getUncommittedFiles(options.cwd);
+    // Its own report, written a moment ago, is no part of the change.
+    const report = options.json ? path.relative(options.cwd, jsonTarget(options.json, options.cwd)).split(path.sep).join('/') : undefined;
+    const uncommitted = Array.isArray(tree) ? tree.filter((file) => file !== report) : tree;
     const graph = await importsFor([...changedFiles, ...uncommittedPaths(uncommitted)], config, options.cwd);
     impact = mapImpact(changedFiles, config.routes ?? {}, config.ignore ?? [], graph);
-    changedCount = changedFiles.length;
 
     // The diff says what it excluded (design D2), here rather than at the one
     // call site the drift warning uses: that rule is about a single command's
@@ -885,11 +922,11 @@ export async function runCommand(options: RunOptions): Promise<number> {
   try {
     files = await discoverTestFiles(testsDir);
   } catch {
-    console.error(`error: no tests directory at ${TESTS_RELATIVE_DIR}. Run \`blastproof init\` first.`);
+    refuse(record, `no tests directory at ${TESTS_RELATIVE_DIR}. Run \`blastproof init\` first.`);
     return EXIT_USAGE;
   }
 
-  const results: TestResult[] = [];
+  const { results } = record;
   const parsed: TestFile[] = [];
   for (const file of files) {
     try {
@@ -941,9 +978,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
   // it costs nothing when it fires (D7) — the whole point is to fail before the
   // 80 seconds this predicts. Opt-in: without the flag the finding stays a warning.
   if (options.failOnAuthoring && authoring.findings.length > 0) {
-    console.error(
-      `error: --fail-on-authoring: ${authoring.findings.length} step(s) enter a value but name none.`,
-    );
+    refuse(record, `--fail-on-authoring: ${authoring.findings.length} step(s) enter a value but name none.`);
     return EXIT_FAILED;
   }
 
@@ -958,7 +993,17 @@ export async function runCommand(options: RunOptions): Promise<number> {
   const selected = selection.selected;
 
   if (impact) {
-    printImpactReport(impact, selection, changedCount, base, options.cwd);
+    printImpactReport(impact, selection, changedFiles.length, base, options.cwd);
+    record.skipped = selection.unroutedSkipped;
+    record.impact = {
+      base,
+      changedFiles,
+      ignoredFiles: impact.ignoredFiles,
+      unclassifiedFiles: impact.unmappedFiles,
+      uncommittedUnclassifiedFiles: unclassified?.uncommitted ?? [],
+      importedFrom: impact.importedFrom,
+      routes: impact.affectedRoutes.map((route) => ({ route, covered: !selection.uncoveredRoutes.includes(route) })),
+    };
   }
 
   // Legitimate with roles alone, and what a mistyped `steps:` looks like too: a
@@ -972,7 +1017,8 @@ export async function runCommand(options: RunOptions): Promise<number> {
   }
 
   if (options.dryRun) {
-    printDryRun(selected, config, options.cwd);
+    record.maxModelCalls = printDryRun(selected, config, options.cwd);
+    record.selected = selected.map(({ path: file, summary, priority, tags }) => ({ file, summary, priority, tags }));
     // A dry run is a pre-flight; reporting a clean plan while a file in the suite
     // cannot be parsed would bless a run that is about to fail and drop the score.
     if (results.length > 0) {
@@ -980,7 +1026,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
       for (const broken of results) console.error(`  ${broken.file}: ${broken.reason ?? 'invalid'}`);
       return EXIT_FAILED;
     }
-    return reportUnclassified(options, unclassified) ? EXIT_FAILED : EXIT_OK;
+    return reportUnclassified(options, unclassified, record) ? EXIT_FAILED : EXIT_OK;
   }
 
   const sessionDir = path.join(options.cwd, '.blastproof', 'reports', sessionId());
@@ -992,7 +1038,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
       impact ? 'No impacted tests to run.' : 'No tests matched the given filters.',
     );
     // Nothing executed, so nothing was captured: there is no screenshot to withhold.
-    return finalize(results, selection.unroutedSkipped, options, sessionDir, false, [], warnings, Date.now() - startedAt, unclassified);
+    return finalize(record, selection.unroutedSkipped, options, sessionDir, false, [], Date.now() - startedAt, unclassified);
   }
 
   // Fail fast on a missing API key before launching any browser (spec: llm-providers),
@@ -1003,7 +1049,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
     if (config.first_judge) decide = createFirstJudgeClient(config.first_judge);
   } catch (error) {
     if (error instanceof MissingApiKeyError || error instanceof LlmHeaderError) {
-      console.error(`error: ${error.message}`);
+      refuse(record, error.message);
       return EXIT_USAGE;
     }
     throw error;
@@ -1051,6 +1097,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
   const preflight = await runPreflight({ browser: true, model: true, baseUrl: true }, config);
   if (!preflight.ok) {
     printPreflightFailures(preflight.failures);
+    record.errors.push(...preflight.failures);
     return EXIT_USAGE;
   }
   const browser = preflight.browser!;
@@ -1112,7 +1159,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
           incomplete = error;
           break;
         } else if (error instanceof AuthError) {
-          console.error(`error: ${role === undefined ? '' : `role "${role}": `}${error.message}`);
+          refuse(record, `${role === undefined ? '' : `role "${role}": `}${error.message}`);
           // A login form in an undeclared frame is the likeliest cause of this
           // failure, so the origin is named here too (design D3).
           for (const origin of hiddenFrames) emitWarning(hiddenFrameWarning(origin), warnings);
@@ -1208,13 +1255,12 @@ export async function runCommand(options: RunOptions): Promise<number> {
   for (const origin of hiddenDialogs) emitWarning(hiddenDialogWarning(origin), warnings);
 
   return finalize(
-    results,
+    record,
     selection.unroutedSkipped,
     options,
     sessionDir,
     !runMask.isEmpty(),
     runMask.nearMissedVariables(),
-    warnings,
     Date.now() - startedAt,
     unclassified,
     incomplete,
