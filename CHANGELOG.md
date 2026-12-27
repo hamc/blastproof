@@ -5,6 +5,16 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.40.0] — 2026-12-26
+
+Minor. The agent follows new tabs and popups, and can scroll, so a link that opens a tab, a
+consent window and a list that loads as it is scrolled are now reachable. One behaviour changes for
+a test that already ran: when the check after an action step does not hold, the failure is now
+reported at the check rather than at the action step before it. A test that never opens a second
+tab and never needed to scroll otherwise runs as before. The reliability benchmark, now 14 tests
+and 21 mutants, was run on `gpt-6-luna` and `claude-haiku-5-5` before tagging: no wrong verdict in
+175 runs on either.
+
 ### Added
 
 - **The agent follows new tabs and popups** ([#22](https://github.com/hamc/blastproof/issues/22)).
