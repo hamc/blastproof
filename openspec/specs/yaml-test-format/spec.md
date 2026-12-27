@@ -7,7 +7,7 @@ TBD - created by syncing change m1-yaml-runner. Update purpose after archive.
 ## Requirements
 
 ### Requirement: YAML test file schema
-The system SHALL parse `.yaml`/`.yml` test files with required fields `summary` (string) and `steps` (non-empty list of plain-English strings), and optional fields `priority` (P0|P1|P2, default P1), `tags` (list of strings), `setup` (list of steps executed before `steps`), `routes` (list of route strings, default empty, declaring the routes/URLs the test covers for impact matching), `auth` (boolean, default true, declaring whether the test runs with the configured authenticated session), and `device` (the name of a device in Playwright's registry, which the test runs as instead of `browser.device`), and `files` (a list of paths, relative to the project root, of the files the test may upload).
+The system SHALL parse `.yaml`/`.yml` test files with required fields `summary` (string) and `steps` (non-empty list of plain-English strings), and optional fields `priority` (P0|P1|P2, default P1), `tags` (list of strings), `setup` (list of steps executed before `steps`), `routes` (list of route strings, default empty, declaring the routes/URLs the test covers for impact matching), `auth` (default `true`, the configured default session; `false`, no session; or the name of a role under the configuration's `auth.roles`), and `device` (the name of a device in Playwright's registry, which the test runs as instead of `browser.device`), and `files` (a list of paths, relative to the project root, of the files the test may upload).
 
 Each `files` entry SHALL be checked when the file loads: it SHALL NOT be absolute, it SHALL resolve inside the project root after symbolic links are followed, it SHALL be an existing regular file, it SHALL NOT be inside `.git` or be a file git ignores, and it SHALL NOT repeat another entry.
 
@@ -22,6 +22,14 @@ Each `files` entry SHALL be checked when the file loads: it SHALL NOT be absolut
 #### Scenario: Test opting out of authentication
 - **WHEN** a test file contains `auth: false`
 - **THEN** it parses successfully and the test runs in an unauthenticated context
+
+#### Scenario: Test naming a role
+- **WHEN** a test file contains `auth: admin` and the configuration defines the role `admin`
+- **THEN** it parses successfully and the test runs with that role's session
+
+#### Scenario: Test naming an undefined role
+- **WHEN** a test file contains `auth: admn` and the configuration does not define it
+- **THEN** the test is reported as failed when it loads, naming `admn` and the roles defined, and no page is opened for it
 
 #### Scenario: Test naming a device
 - **WHEN** a test file contains `device: "Pixel 7"`
