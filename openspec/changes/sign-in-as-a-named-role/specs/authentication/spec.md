@@ -93,3 +93,14 @@ The selected set is the one the run will execute, after filters and after `--imp
 #### Scenario: Planner reaches authenticated pages
 - **WHEN** a draft is generated for a route that requires a session
 - **THEN** the page is loaded with the authenticated session rather than snapshotting the login wall
+
+### Requirement: Verification
+When a recipe signs in with `steps` and has a `verify`, the system SHALL check that expectation against the page after the login journey and SHALL treat a negative result as an authentication failure.
+
+#### Scenario: Verification passes
+- **WHEN** `auth.verify` expects a signed-in indicator and it is present
+- **THEN** the run proceeds to the tests
+
+#### Scenario: Verification fails
+- **WHEN** the credentials are wrong and `auth.verify` is not satisfied
+- **THEN** the run stops before executing any test, with an error stating that authentication failed and why

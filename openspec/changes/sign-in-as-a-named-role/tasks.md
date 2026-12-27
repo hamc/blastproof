@@ -13,4 +13,4 @@
 ## 3. Documentation
 
 - [x] 3.1 `docs/auth.md`, `docs/configuration.md`, `docs/writing-tests.md`, the `init` template, the skill, AGENTS.md, CHANGELOG
-- [ ] 3.2 Archive in the same pull request, as its own commit
+- [x] 3.2 Archive in the same pull request, as its own commit
