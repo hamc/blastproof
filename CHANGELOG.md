@@ -5,6 +5,12 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **Windows is supported** ([#8](https://github.com/hamc/blastproof/issues/8)). The unit tests now
+  run on Windows in CI. The CLI, a run against the demo app and the tab and popup cases were also
+  run there once in a real browser, with no change needed.
+
 ## [0.41.0] — 2026-12-27
 
 Minor. A suite can name the environments it runs in and the users it runs as, so one suite covers a

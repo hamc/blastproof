@@ -741,7 +741,7 @@ describe('runCommand impact report layout (design one-word-per-gap)', () => {
         '  /login',
         'Tests: 1 selected',
         '  1 declares no routes:, so --impacted cannot select it:',
-        '      Legacy test (.blastproof/tests/legacy.yaml)',
+        `      Legacy test (${path.join('.blastproof', 'tests', 'legacy.yaml')})`,
       ].join('\n'),
     );
     expect(impactBlock().match(/\/cart/g)).toHaveLength(1);
