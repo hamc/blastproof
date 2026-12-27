@@ -177,6 +177,69 @@
     });
   }
 
+  // --- reviews ----------------------------------------------------------------
+  // Ten at a time, each batch when the end of the list comes into view (design
+  // scroll-an-element-into-view, D6), so the later ones need a scroll.
+  var reviewsList = document.getElementById('reviews');
+  if (reviewsList) {
+    var REVIEWS = [
+      ['Ana Souza', 'Solid keys and a quiet click.'],
+      ['Ben Carter', 'Arrived a day early.'],
+      ['Chloe Martin', 'The keycaps feel premium.'],
+      ['David Kim', 'Works fine with my laptop.'],
+      ['Elena Rossi', 'A little loud for an office.'],
+      ['Farid Haddad', 'Battery lasts for weeks.'],
+      ['Grace Liu', 'Great value for the price.'],
+      ['Hugo Weber', 'The box was dented, the keyboard was not.'],
+      ['Isla Brown', 'My second one, bought as a gift.'],
+      ['Jonas Berg', 'The cable is too short.'],
+      ['Kara Novak', 'Typing feels effortless.'],
+      ['Liam Walsh', 'Setup took a minute.'],
+      ['Mei Tanaka', 'The backlight is even.'],
+      ['Nadia Petrova', 'Customer support answered the same day.'],
+      ['Omar Farouk', 'Sturdy and heavy, in a good way.'],
+      ['Paula Gomez', 'The legs could be taller.'],
+      ['Quentin Moreau', 'Pairs with three devices.'],
+      ['Rosa Lima', 'The space bar rattles a bit.'],
+      ['Sam Okafor', 'Exactly as described.'],
+      ['Tara Singh', 'Cleaned it easily.'],
+      ['Umar Rashid', 'Good for long coding sessions.'],
+      ['Vera Holm', 'Wish it came in white.'],
+      ['Wes Turner', 'Replaced my old one without regret.'],
+      ['Priya Raman', 'It survived a coffee spill.'],
+      ['Yusuf Demir', 'The keys are a bit stiff at first.'],
+      ['Zoe Adams', 'Compact enough for travel.'],
+      ['Arjun Mehta', 'No lag over Bluetooth.'],
+      ['Bianca Costa', 'The function row is handy.'],
+      ['Carlos Ruiz', 'Stopped working after a year.'],
+      ['Dana Levi', 'Would buy again.'],
+    ];
+    var REVIEW_BATCH = 10;
+    var reviewsLimit = REVIEWS.length;
+    var reviewsShown = 0;
+    var reviewsLoading = false;
+    function moreReviews() {
+      REVIEWS.slice(reviewsShown, Math.min(reviewsShown + REVIEW_BATCH, reviewsLimit)).forEach(function (review) {
+        var li = document.createElement('li');
+        li.style.padding = '12px 0';
+        li.textContent = review[0] + ': ' + review[1];
+        reviewsList.appendChild(li);
+      });
+      reviewsShown = reviewsList.children.length;
+      reviewsLoading = false;
+    }
+    moreReviews();
+    new IntersectionObserver(
+      function (entries) {
+        if (reviewsLoading || reviewsShown >= reviewsLimit) return;
+        if (!entries.some(function (entry) { return entry.isIntersecting; })) return;
+        reviewsLoading = true;
+        setTimeout(moreReviews, 150);
+      },
+      { root: document.getElementById('reviews-box') },
+    ).observe(document.getElementById('reviews-end'));
+  }
+
   // --- cart -------------------------------------------------------------------
   var cartList = document.getElementById('cart-items');
   if (cartList) {

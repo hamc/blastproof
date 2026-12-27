@@ -40,6 +40,52 @@ describe('a hover is not a commit (hover-over-an-element, D2)', () => {
   });
 });
 
+describe('a scroll is not a commit (scroll-an-element-into-view, D3)', () => {
+  const scroll: AgentAction = { action: 'scroll', target: { role: 'listitem', name: 'Review 10' }, reasoning: 'r' };
+
+  it('is performed again on a page that did not move', () => {
+    const recovery = new StepRecovery('scroll to the end of the reviews');
+    expect(attempt(recovery, '- listitem: Review 10', scroll)).toBeUndefined();
+    expect(attempt(recovery, '- listitem: Review 10', scroll)).toBeUndefined();
+  });
+
+  it('is performed in a verification step, and counts as something done', () => {
+    const recovery = new StepRecovery('verify the reviews include one by Priya');
+    expect(attempt(recovery, '- listitem: Review 10', scroll)).toBeUndefined();
+    expect(recovery.acted).toBe(true);
+  });
+});
+
+describe('a check held to its page (scroll-an-element-into-view, D8)', () => {
+  const navigate: AgentAction = { action: 'navigate', value: '/cart', reasoning: 'r' };
+  const scroll: AgentAction = { action: 'scroll', target: { role: 'listitem', name: 'Review 10' }, reasoning: 'r' };
+
+  it('may look and may not navigate, type, press, select or upload', () => {
+    const recovery = new StepRecovery('verify the page heading is "Your cart"');
+    recovery.holdToThePage();
+    expect(attempt(recovery, '- heading "Home"', navigate)).toContain('the check is decided on this page');
+    expect(attempt(recovery, '- heading "Home"', fill('Your cart'))).toContain('the check is decided on this page');
+    const select: AgentAction = { action: 'select', target: { role: 'combobox', name: 'Page' }, value: 'Cart', reasoning: 'r' };
+    const upload: AgentAction = { action: 'upload', target: { role: 'button', name: 'Photo' }, value: 'a.png', reasoning: 'r' };
+    const key: AgentAction = { action: 'press', value: 'c', reasoning: 'r' };
+    for (const action of [select, upload, key]) {
+      expect(attempt(recovery, '- heading "Home"', action)).toContain('the check is decided on this page');
+    }
+    // A click is refused to every check; held, it is not told to navigate instead.
+    const refusal = attempt(recovery, '- heading "Home"', click('Cart'));
+    expect(refusal).toContain('the check is decided on this page');
+    expect(refusal).not.toContain('navigate there');
+    expect(attempt(recovery, '- heading "Home"', scroll)).toBeUndefined();
+  });
+
+  it('is not held when the step before did not close that way, or when the step is not a check', () => {
+    expect(attempt(new StepRecovery('verify the page heading is "Your cart"'), '- heading "Home"', navigate)).toBeUndefined();
+    const action = new StepRecovery('open the cart');
+    action.holdToThePage();
+    expect(attempt(action, '- heading "Home"', navigate)).toBeUndefined();
+  });
+});
+
 describe('a repeated commit (spec agentic-execution, #164)', () => {
   it('is performed when it follows itself on a page that moved, as a tour does', () => {
     const recovery = new StepRecovery('click "Next" until the tour shows its last step');

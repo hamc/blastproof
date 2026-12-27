@@ -32,6 +32,7 @@ class OnePage implements PageLike {
       count: async () => 1,
       waitFor: async () => undefined,
       hover: async () => undefined,
+      scrollIntoViewIfNeeded: async () => undefined,
       fill: async () => undefined,
       press: async () => undefined,
       selectOption: async () => undefined,

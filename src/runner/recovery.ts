@@ -56,6 +56,14 @@ function isCommit(action: AgentAction): boolean {
 const SOURCED_VALUE_ACTIONS: ReadonlySet<string> = new Set(['fill', 'select']);
 
 /**
+ * What a check held to its page may not do (design scroll-an-element-into-view,
+ * D8); a click is refused to every check. Every key, not only Enter and Space:
+ * a key types into a field, moves a native select, or is a page's shortcut to
+ * another page (third review). `scroll` stands in for PageDown and End.
+ */
+const HELD_ACTIONS: ReadonlySet<string> = new Set(['navigate', 'fill', 'select', 'upload', 'press']);
+
+/**
  * Whether every `{{env.*}}` variable `value` references is one `step` references
  * (design env-placeholder-must-be-named, D1).
  *
@@ -248,6 +256,8 @@ export class StepRecovery {
    * a step instead of closing it.
    */
   readonly checksAfterActing: boolean;
+  /** Whether this check is decided on the page the step before left (design scroll-an-element-into-view, D8). */
+  private heldToPage = false;
   /** The test's `files:` as written, the only values an upload may name (design upload-a-file-the-test-declares, D3). */
   private readonly files: readonly string[];
   /** The controls an upload clicked that opened no file chooser. */
@@ -269,6 +279,18 @@ export class StepRecovery {
     // Joined, it checks by construction, whatever an unbalanced quote in the
     // written step does to the clause test.
     this.checksAfterActing = judged !== step || hasVerificationClause(judged);
+  }
+
+  /**
+   * Holds a check to the page the step before it left, after that step closed
+   * on its `done` with this check not holding (design
+   * scroll-an-element-into-view, D8). Only for a verification step: it may
+   * then look (assert, scroll, hover, a tab switch, an alert's answer) and
+   * may not navigate, type, press a key, select or upload, which could
+   * produce what it checks.
+   */
+  holdToThePage(): void {
+    if (this.verifies) this.heldToPage = true;
   }
 
   /**
@@ -382,7 +404,7 @@ export class StepRecovery {
     return (
       // A check may answer an alert, which has one button and decides nothing
       // (design answer-native-dialogs, D6); no other dialog.
-      (answers === 'alert' ? undefined : this.verificationRefusal(action)) ??
+      (answers === 'alert' ? undefined : this.verificationRefusal(action) ?? this.heldRefusal(action)) ??
       (answers === undefined ? this.repeatedCommitRefusal(action, activates) : undefined) ??
       this.uploadRefusal(action) ??
       this.redactionLabelRefusal(action) ??
@@ -450,10 +472,22 @@ export class StepRecovery {
    */
   private verificationRefusal(action: AgentAction): string | undefined {
     if (!this.verifies || !isCommit(action)) return undefined;
+    // Held, the check may not navigate either, so it is not told to (third review).
+    if (this.heldToPage) return this.heldRefusal({ ...action, action: 'navigate' });
     return (
       'refused: this step only verifies — it does not ask you to change anything, so clicking, pressing or uploading here ' +
       'could make the check pass by producing what it checks. Assert what the page shows. If what the step names ' +
       'is on another page, navigate there. If it is not shown, fail the step.'
+    );
+  }
+
+  private heldRefusal(action: AgentAction): string | undefined {
+    if (!this.heldToPage || !HELD_ACTIONS.has(action.action)) return undefined;
+    return (
+      'refused: the step before this one ended on this page without what this check names, so the check is decided ' +
+      'on this page as the application left it. You may look: assert, scroll, hover, or switch tabs. Navigating, ' +
+      'typing, pressing a key, selecting or uploading could produce what the check looks for. If it is not shown, ' +
+      'fail the step.'
     );
   }
 

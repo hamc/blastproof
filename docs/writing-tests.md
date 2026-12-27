@@ -53,6 +53,18 @@ A window outside `base_url` and `allowed_origins`, an identity provider's sign-i
 
 Check the outcome the application shows after it received the file, such as its name in a confirmation, rather than the name beside the picker, which only says the file was chosen.
 
+### Content that loads as you scroll
+
+The agent reads the whole page, not only what is on screen, so an element further down that already exists needs no scrolling. Content that is added only once it is scrolled to, the next reviews of a list, a section that renders when reached, is brought in by scrolling to the last element shown, in the page or in a box that scrolls on its own. A check can scroll, since a scroll is not a commit, so a step can simply say what it expects to find:
+
+```yaml
+steps:
+  - navigate to /reviews
+  - verify the review by Priya Raman says "It survived a coffee spill."
+```
+
+After a scroll the agent waits up to 3 seconds for new content, so content that takes longer than that to load may be missed by that scroll, and seen only by the next scroll or check. An element of a long page left out of the snapshot by `max_snapshot_lines` cannot be scrolled to.
+
 ## Say what each step should produce
 
 This is the one rule that decides whether a suite works. An outside evaluation took the **same application, same suite, same version from Score 64 to Score 100 by rewriting two steps** — nothing else changed:
@@ -138,7 +150,7 @@ That test failed 3 runs of 3 written as one step, and passed 3 of 3 written this
 
 Not supported yet:
 
-- **scroll-to, drag and drop**
+- **drag and drop**
 
 Native `alert`, `confirm` and `prompt` dialogs are supported: the agent reads the dialog and clicks the button the step calls for, so a step names the answer ("click Remove and accept the confirmation"), or the step after it does. Two limits. A step that starts with "confirm" only checks, like one that starts with "verify", so it cannot accept a dialog: write "accept the confirmation", not "confirm the removal". And a check answers only an `alert`, never a `confirm`, since that would change the application on a step that only looks. While a dialog is open the page behind it cannot be seen, so a check made then can only be about the dialog itself ("verify the app asks before removing the keyboard"); a check about the page fails until the dialog is answered.
 

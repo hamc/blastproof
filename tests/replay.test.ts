@@ -66,6 +66,18 @@ describe('the next decision of a saved step', () => {
     expect(replayedDecision(judged, 1, page)).toMatchObject({ action: 'assert', expectation: 'the note is listed' });
   });
 
+  it('replays a scroll on the element of the same role and name (scroll-an-element-into-view, D5)', () => {
+    const scroll: SavedStep = {
+      key: 'k',
+      actions: [{ action: 'scroll', role: 'listitem', name: 'Review 10', changed: true }],
+      close: { by: 'done' },
+    };
+    expect(replayedDecision(scroll, 0, refs(['e12', { role: 'listitem', name: 'Review 10' }]))).toMatchObject({
+      action: 'scroll',
+      target: { ref: 'e12', role: 'listitem', name: 'Review 10' },
+    });
+  });
+
   it('replays an action with no target with no target', () => {
     const press: SavedStep = { key: 'k', actions: [{ action: 'press', value: 'Escape', changed: false }], close: { by: 'done' } };
     const decision = replayedDecision(press, 0, refs());

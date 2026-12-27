@@ -163,6 +163,11 @@ class FakeLocator implements LocatorLike {
     this.page.calls.push(`hover ${this.kind}:${this.query}`);
   }
 
+  async scrollIntoViewIfNeeded(): Promise<void> {
+    this.resolve();
+    this.page.calls.push(`scroll ${this.kind}:${this.query}`);
+  }
+
   async fill(value: string): Promise<void> {
     this.resolve();
     this.page.calls.push(`fill ${this.kind}:${this.query}=${value}`);
@@ -1357,6 +1362,80 @@ describe('the accessibility snapshot cap is configurable', () => {
     const whole = await run(5);
     expect(whole.status).toBe('failed');
     expect(whole.reason).not.toContain('max_snapshot_lines');
+  });
+});
+
+// --- a scroll's late content (scroll-an-element-into-view, D7)
+
+describe('a scroll whose page has not changed yet is watched', () => {
+  const scroll: AgentAction = { action: 'scroll', target: { role: 'listitem', name: 'Review 10' }, reasoning: 'r' };
+  /** A list that shows its second batch from the `after`th snapshot once the scroll is performed. */
+  const lazyList = (page: FakePage, after: number) => {
+    let sinceScroll = 0;
+    return async () => {
+      const scrolled = page.calls.some((call) => call.startsWith('scroll '));
+      if (scrolled) sinceScroll++;
+      return scrolled && sinceScroll >= after ? '- listitem: Review 11\n- listitem: Review 20' : '- listitem: Review 1';
+    };
+  };
+  const watching = (): AgentBrain & { inputs: AgentIterationInput[] } => {
+    const inputs: AgentIterationInput[] = [];
+    const script: AgentAction[] = [scroll, { action: 'done', reasoning: 'ok' }];
+    return {
+      inputs,
+      async nextAction(input) {
+        inputs.push(input);
+        return script[inputs.length - 1]!;
+      },
+      async judge() {
+        return { pass: true, reason: 'n/a' };
+      },
+    };
+  };
+
+  it('shows the model the items that arrived after the scroll, not a page that did not change', async () => {
+    const page = new FakePage();
+    page.visible.add('role:listitem|Review 10');
+    const brain = watching();
+    const result = await executeTest(page, makeTest(), baseOptions(brain, { snapshot: lazyList(page, 3), renderWatchMs: 2_000 }));
+    expect(result.status).toBe('passed');
+    expect(brain.inputs[1]!.snapshot).toContain('Review 20');
+    expect(brain.inputs[1]!.lastResult).not.toContain('did not change');
+  });
+
+  it('says the page did not change when nothing arrives within the watch', async () => {
+    const page = new FakePage();
+    page.visible.add('role:listitem|Review 10');
+    const brain = watching();
+    const startedAt = Date.now();
+    const result = await executeTest(page, makeTest(), baseOptions(brain, { snapshot: lazyList(page, 1_000), renderWatchMs: 300 }));
+    expect(result.status).toBe('passed');
+    expect(brain.inputs[1]!.lastResult).toContain('the page did not change at all');
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(250);
+  });
+
+  it('reads nothing from a page that left the application during the watch, and fails the step', async () => {
+    const page = new FakePage();
+    page.visible.add('role:listitem|Review 10');
+    const brain = watching();
+    let taken = 0;
+    const snapshot = async () => {
+      if (page.calls.some((call) => call.startsWith('scroll ')) && ++taken === 2) page.currentUrl = 'https://elsewhere.test/';
+      return '- listitem: Review 1';
+    };
+    const result = await executeTest(page, makeTest(), baseOptions(brain, { snapshot, renderWatchMs: 2_000 }));
+    expect(result.status).toBe('failed');
+    expect(result.reason).toContain('The page left the application');
+    expect(brain.inputs).toHaveLength(1);
+  });
+
+  it('does not watch after an action that is not a scroll', async () => {
+    const page = new FakePage();
+    page.visible.add('role:button|Add to cart');
+    const brain = scriptedBrain([click('Add to cart'), { action: 'done', reasoning: 'ok' }]);
+    const startedAt = Date.now();
+    await executeTest(page, makeTest(), baseOptions(brain, { renderWatchMs: 2_000 }));
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
   });
 });
 
@@ -3231,23 +3310,74 @@ describe('an action step takes the check after it (an-action-step-takes-the-next
     expect(JSON.stringify(inputs.slice(0, 2))).not.toContain('Check the invoice');
   });
 
-  it('fails the step when the check does not hold, where it used to close on done', async () => {
-    const { brain, judged } = recordingBrain(
+  it('closes on its done when the borrowed check does not hold, and the check fails on its own (scroll-an-element-into-view, D8)', async () => {
+    const events: ExecutorEvent[] = [];
+    const { brain, acted, judged } = recordingBrain(
       [click('Add note'), { action: 'done', reasoning: 'submitted' }, { action: 'fail', reasoning: 'no note' }],
       [
         { pass: false, reason: 'the list is empty' },
         { pass: false, reason: 'still empty' },
-        { pass: false, reason: 'empty before failing' },
       ],
     );
 
-    const result = await executeTest(notesPage(), makeTest({ steps: [SUBMIT, CHECK] }), baseOptions(brain));
+    const result = await executeTest(
+      notesPage(),
+      makeTest({ steps: [SUBMIT, CHECK] }),
+      baseOptions(brain, { onEvent: (e) => events.push(e) }),
+    );
 
     expect(result.status).toBe('failed');
-    expect(result.steps).toHaveLength(1);
-    expect(result.failedStep).toBe(SUBMIT);
-    expect(result.steps[0]?.reason).toBe('no note');
-    expect(judged).toEqual([JOINED, JOINED, JOINED]);
+    expect(result.steps).toHaveLength(2);
+    expect(result.steps[0]?.status).toBe('passed');
+    expect(result.failedStep).toBe(CHECK);
+    expect(result.steps[1]?.reason).toBe('no note');
+    // One judgment of the done, re-observed; no retry of it, and no
+    // judgment before failing, since the step did not fail.
+    expect(judged).toEqual([JOINED, JOINED]);
+    expect(acted).toEqual([SUBMIT, SUBMIT, CHECK]);
+    const closing = events.find((e) => e.type === 'action' && e.result.startsWith('the check after this step does not hold yet'));
+    expect(closing).toBeDefined();
+  });
+
+  it('holds the check to the page the step left: a navigate there is refused (scroll-an-element-into-view, D8, review)', async () => {
+    const events: ExecutorEvent[] = [];
+    const page = notesPage();
+    const { brain } = recordingBrain(
+      [
+        click('Add note'),
+        { action: 'done', reasoning: 'submitted' },
+        { action: 'navigate', value: '/notes', reasoning: 'the list is on the notes page' },
+        { action: 'fail', reasoning: 'no note' },
+      ],
+      [
+        { pass: false, reason: 'the list is empty' },
+        { pass: false, reason: 'still empty' },
+      ],
+    );
+
+    const result = await executeTest(page, makeTest({ steps: [SUBMIT, CHECK] }), baseOptions(brain, { onEvent: (e) => events.push(e) }));
+
+    expect(result.status).toBe('failed');
+    expect(result.failedStep).toBe(CHECK);
+    expect(page.calls.some((call) => call.startsWith('goto') && call.includes('/notes'))).toBe(false);
+    const refused = events.find((e) => e.type === 'action' && e.action.action === 'navigate');
+    expect(refused?.type === 'action' && refused.result).toContain('the check is decided on this page');
+  });
+
+  it('still fails a step whose own check clause does not hold (scroll-an-element-into-view, D8)', async () => {
+    const own = 'submit the add-note form and verify the note "Check the invoice" appears in the notes list';
+    const { brain } = recordingBrain(
+      [click('Add note'), { action: 'done', reasoning: 'submitted' }, { action: 'fail', reasoning: 'no note' }],
+      [
+        { pass: false, reason: 'the list is empty' },
+        { pass: false, reason: 'still empty' },
+      ],
+    );
+
+    const result = await executeTest(notesPage(), makeTest({ steps: [own] }), baseOptions(brain));
+
+    expect(result.status).toBe('failed');
+    expect(result.failedStep).toBe(own);
   });
 
   it('judges a step about to fail on the check, and the check still runs', async () => {
@@ -3548,6 +3678,41 @@ describe('a passing step is replayed (replay-the-actions-of-a-passing-step, #144
     expect(clicks()).toBe(1);
     expect(result.steps[0]).toMatchObject({ decidedBy: 'replayed', failedAttempts: 0 });
     expect(result.replay).toEqual({ steps: saved, ended: [] });
+  });
+
+  it('replays a step that closed on its done with its borrowed check not holding, and holds the check again (scroll-an-element-into-view, D8)', async () => {
+    const CHECK_AFTER = 'verify the note is listed';
+    const listed: AgentAction = { action: 'assert', expectation: 'the note is listed', reasoning: 'r' };
+    const notHeld: AssertJudgment = { pass: false, reason: 'not listed yet' };
+    const first = notes();
+    const recorded = await executeTest(
+      first.page,
+      makeTest({ steps: [ADD, CHECK_AFTER] }),
+      baseOptions(scriptedBrain([click('Add note'), done, listed], [notHeld, notHeld, { pass: true, reason: 'listed' }]), {
+        snapshot: first.snapshot,
+        replay: { saved: [] },
+      }),
+    );
+    expect(recorded.status).toBe('passed');
+    const saved = recorded.replay!.steps;
+    expect(saved[0]!.close).toEqual({ by: 'done' });
+
+    const { page, snapshot, clicks } = notes();
+    const brain = scriptedBrain([{ action: 'navigate', value: '/notes', reasoning: 'r' }, listed], [notHeld, notHeld, { pass: true, reason: 'listed' }]);
+    const events: ExecutorEvent[] = [];
+    const result = await executeTest(
+      page,
+      makeTest({ steps: [ADD, CHECK_AFTER] }),
+      baseOptions(brain, { snapshot, replay: { saved: [saved[0]!] }, onEvent: (e) => events.push(e) }),
+    );
+
+    expect(result.status).toBe('passed');
+    expect(clicks()).toBe(1);
+    expect(result.steps[0]).toMatchObject({ decidedBy: 'replayed' });
+    // The check is held to the page again: its navigate is refused, not performed.
+    expect(page.calls.some((call) => call.startsWith('goto') && call.includes('/notes'))).toBe(false);
+    const refused = events.find((e) => e.type === 'action' && e.action.action === 'navigate');
+    expect(refused?.type === 'action' && refused.result).toContain('the check is decided on this page');
   });
 
   it('judges a step that closed by judgment again, on the live page, with the saved claim', async () => {

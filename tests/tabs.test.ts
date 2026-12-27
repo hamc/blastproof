@@ -60,6 +60,7 @@ class FakeTab implements PageLike {
         this.onClick(ref);
       },
       hover: async () => {},
+      scrollIntoViewIfNeeded: async () => {},
       fill: async () => {},
       press: async () => {},
       selectOption: async () => undefined,

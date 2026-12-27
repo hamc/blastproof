@@ -17,6 +17,22 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
   tab. A test that never opens a second tab sees exactly what it saw before. One that passed
   because a popup was ignored, and acts on the page behind it, may now need a step that switches
   back to that tab. The dogfood suite gains a consent-window journey.
+- **The agent can scroll** ([#22](https://github.com/hamc/blastproof/issues/22)). A list that
+  loads more as it is scrolled, or a section that renders only once reached, used to be out of
+  reach: nothing past what the page first rendered existed for the agent. It now scrolls to an
+  element, in the page or in a box that scrolls on its own, and waits up to 3 seconds for what the
+  scroll loads. A check may scroll, since a scroll is not a commit. The dogfood
+  suite gains a reviews page that loads as it is scrolled.
+
+### Changed
+
+- **A check no longer fails the `done` of the action step before it.** Since 0.33.0 an action step
+  followed by a check has its `done` judged on that check, so the step can pass on a page the agent
+  misread. A failing judgment there also failed the action step, before the check could run, and
+  the agent, which is not told the check, could not do what the check alone needed, such as
+  scroll. The action step now closes on its `done`, and the check decides on its own, on the page
+  the step left: it may scroll or hover, and may not navigate, type or press a key. A test that fails because of
+  such a check now usually reports the failure at the check rather than one step earlier.
 
 ### Fixed
 

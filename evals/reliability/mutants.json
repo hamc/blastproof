@@ -296,5 +296,19 @@
         "replace": ""
       }
     ]
+  },
+  {
+    "id": "reviews-stop-after-first",
+    "class": "literal",
+    "test": ".blastproof/tests/reviews.yaml",
+    "step": "verify the review by Priya Raman says \"It survived a coffee spill.\"",
+    "bug": "the reviews page stops loading after its first ten, so a review further down the list never appears however far it is scrolled",
+    "edits": [
+      {
+        "file": "app.js",
+        "find": "var reviewsLimit = REVIEWS.length;",
+        "replace": "var reviewsLimit = REVIEW_BATCH;"
+      }
+    ]
   }
 ]

@@ -101,9 +101,11 @@ A ref that resolves to nothing, because the page changed since the snapshot, SHA
 - **THEN** the attempt fails within milliseconds saying the page changed since the snapshot, rather than waiting out the browser timeout
 
 ### Requirement: Supported actions
-The executor SHALL support the actions `navigate`, `click`, `fill`, `press`, `select`, `hover`, `upload`, `assert`, `done`, and `fail`, mapping them to Playwright operations on the element the ref of its snapshot line names. Action payloads SHALL have `{{env.*}}` placeholders substituted at the moment the action is performed, and `navigate` SHALL be bounded by the allowed origins.
+The executor SHALL support the actions `navigate`, `click`, `fill`, `press`, `select`, `hover`, `scroll`, `upload`, `assert`, `done`, and `fail`, mapping them to Playwright operations on the element the ref of its snapshot line names. Action payloads SHALL have `{{env.*}}` placeholders substituted at the moment the action is performed, and `navigate` SHALL be bounded by the allowed origins.
 
 A `hover` SHALL point at its target without clicking it. It SHALL NOT be a commit: it SHALL NOT be refused as a repeat, and it SHALL be allowed in a verification step.
+
+A `scroll` SHALL bring its target into view, scrolling every scrolling ancestor of it, the page's or a box's inside the page. It SHALL require a target. It SHALL NOT be a commit: it SHALL NOT be refused as a repeat, and it SHALL be allowed in a verification step. After a successful `scroll` whose next snapshot shows no change from the page it was performed on, the executor SHALL watch the page for up to the render watch, once per scroll, and SHALL take the snapshot the model is shown after that watch, settled and checked against the allowed origins. The watch SHALL NOT read a page outside the allowed origins or a blank page.
 
 An `upload` SHALL click its target and give the file chooser that click opens the file its value names, which SHALL be one of the test's declared files (see "An upload sends only a file the test declares").
 
@@ -164,6 +166,26 @@ The value carried by an action SHALL come from the step, from the page, or from 
 #### Scenario: A hover repeated
 - **WHEN** the model hovers over the same element a second time in a step
 - **THEN** the hover is performed, not refused as a repeated commit
+
+#### Scenario: A list that loads more on scroll
+- **WHEN** a list inside a scrolling box loads its next items when its end comes into view, and the model scrolls to the last item the snapshot shows
+- **THEN** the box scrolls to that item, the result says which element was scrolled to, and the next snapshot shows the items that loaded
+
+#### Scenario: A scroll in a verification step
+- **WHEN** a verification step checks an item that appears only after the list is scrolled, and the model scrolls to the list's last item
+- **THEN** the scroll is performed, not refused
+
+#### Scenario: Items that arrive after the scroll
+- **WHEN** the model scrolls to the last item of a list, and the list's next items appear only after the snapshot that follows the scroll was taken
+- **THEN** the executor watches the page for up to the render watch, and the model is shown the page with the new items, not a page that did not change
+
+#### Scenario: A scroll that loads nothing
+- **WHEN** the model scrolls to an element and nothing on the page changes within the render watch
+- **THEN** the result says the page did not change, as for any action
+
+#### Scenario: A scroll with no target
+- **WHEN** the model sends `scroll` with no target
+- **THEN** the action fails for want of a target, and nothing is scrolled
 
 #### Scenario: A file uploaded through a control that reads as a button
 - **WHEN** a test declares `fixtures/avatar.png`, the page has a file input labelled "Avatar" that the snapshot shows as `button "Avatar"`, and the model uploads `fixtures/avatar.png` to it
@@ -851,7 +873,7 @@ A step whose text contains no such clause SHALL close on `done` as before, and a
 
 ### Requirement: An action step followed by a check is judged on that check
 
-When a step is not a verification step, carries no verification clause, and the next step in the same list (`setup` or `steps`) is a verification step, the executor SHALL judge the step on the sentence `<step> and <next step>`: every judgment made in the step SHALL read that sentence, and a `done` on the step SHALL be judged as for a step carrying a verification clause.
+When a step is not a verification step, carries no verification clause, and the next step in the same list (`setup` or `steps`) is a verification step, the executor SHALL judge the step on the sentence `<step> and <next step>`: every judgment made in the step SHALL read that sentence, and a `done` on the step SHALL be judged as for a step carrying a verification clause, except that a failing judgment of that `done` SHALL close the step on the `done` rather than fail it, and the next step decides on its own whether it holds. That next step SHALL then be decided on the page the step left: it SHALL NOT navigate, fill, press a key, select or upload. An `assert` the acting model makes in the step SHALL still be judged on the joined sentence and count a failed attempt when it fails.
 
 The acting model SHALL read the step as written and SHALL NOT be shown the next step.
 
@@ -861,7 +883,7 @@ The step SHALL keep its written text everywhere a person reads it: run events, t
 
 #### Scenario: A submit followed by a check is judged on the check
 - **WHEN** a test has `submit the add-note form` followed by `verify the note "Check the invoice" appears in the notes list`, and the model clicks "Add note" and answers `done`
-- **THEN** the `done` is judged on the joined sentence, and the step closes only if the note is in the list
+- **THEN** the `done` is judged on the joined sentence, and the step closes on that judgment if the note is in the list, and on its `done` otherwise, the result saying the check does not hold yet
 
 #### Scenario: The acting model never reads the check
 - **WHEN** such a step runs
@@ -878,6 +900,14 @@ The step SHALL keep its written text everywhere a person reads it: run events, t
 #### Scenario: A check that does not hold still fails
 - **WHEN** a test has `open the shop page` followed by `verify the page says "Mechanical Keyboard added to cart."`, and nothing was added
 - **THEN** the step or the check fails
+
+#### Scenario: A check that needs a look of its own
+- **WHEN** a test has `navigate to /reviews` followed by `verify the review by Priya Raman says "It survived a coffee spill."`, the review loads only once the list is scrolled, and the model answers `done` after the navigation
+- **THEN** the `done`'s judgment fails, the step closes on the `done`, and the check runs as its own step, where the model may scroll to the review
+
+#### Scenario: A check after such a close cannot produce its own outcome
+- **WHEN** a test has `click the "Cart" link in the menu` followed by `verify the page heading is "Your cart"`, the link goes home, the click step closes on its `done`, and the model in the check navigates to `/cart`
+- **THEN** the navigation is refused, and the check fails on the page the click left
 
 #### Scenario: The report shows the step as written
 - **WHEN** such a step runs

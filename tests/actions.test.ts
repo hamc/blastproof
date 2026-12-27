@@ -41,6 +41,9 @@ function pageThatFailsWith(error: Error): PageLike {
     hover: async () => {
       throw error;
     },
+    scrollIntoViewIfNeeded: async () => {
+      throw error;
+    },
     fill: async () => {
       throw error;
     },
@@ -185,6 +188,9 @@ function pageOfRefs(
         hover: async () => {
           clicked.push(`hover ${element!.name}`);
         },
+        scrollIntoViewIfNeeded: async () => {
+          clicked.push(`scroll ${element!.name}`);
+        },
       };
     },
     keyboard: { press: async () => {} },
@@ -215,6 +221,28 @@ describe('hover (hover-over-an-element, D1)', () => {
     );
     expect(error).toBeInstanceOf(ActionError);
     expect(error.message).toMatch(/^blocked: the hover on role=button name="Products" was NOT performed\./);
+  });
+});
+
+describe('scroll (scroll-an-element-into-view, D1, D2)', () => {
+  it('brings the element its ref names into view, and says so', async () => {
+    const { page, selectors, clicked } = pageOfRefs({ e9: { name: 'Review 10' }, e10: { name: 'Footer' } });
+    const result = await performAction(
+      page,
+      { action: 'scroll', target: { ref: 'e9', role: 'listitem', name: 'Review 10' }, reasoning: '' },
+      { baseUrl: BASE },
+    );
+    expect(selectors).toEqual(['aria-ref=e9']);
+    expect(clicked).toEqual(['scroll Review 10']);
+    expect(result).toBe('ok: scrolled to role=listitem name="Review 10"');
+  });
+
+  it('requires a target, so nothing is scrolled without one', async () => {
+    const { page, clicked } = pageOfRefs({ e9: { name: 'Review 10' } });
+    await expect(performAction(page, { action: 'scroll', reasoning: '' }, { baseUrl: BASE })).rejects.toThrow(
+      'Action "scroll" requires a target',
+    );
+    expect(clicked).toEqual([]);
   });
 });
 

@@ -287,9 +287,10 @@ async function pageChangedWithin(
   seen: string,
   withinMs: number,
 ): Promise<{ raw: string; page: string } | undefined> {
-  const deadline = Date.now() + withinMs;
-  while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, Math.min(RENDER_POLL_MS, Math.max(0, deadline - Date.now()))));
+  // Monotonic, as `movedLate`'s watch is.
+  const deadline = performance.now() + withinMs;
+  while (performance.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, Math.min(RENDER_POLL_MS, Math.max(0, deadline - performance.now()))));
     const raw = await takeSnapshot(page);
     const current = view(raw);
     if (current !== seen) return { raw, page: current };
@@ -539,6 +540,12 @@ async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): 
   // verify" step when the login already happened (#141). Names only, from the
   // masked record, where placeholders survive as written; never prompt input.
   const usedEarlier = new Set<string>();
+  // Whether the step before closed on its `done` with the check it borrowed
+  // not holding (design scroll-an-element-into-view, D8). That check is then
+  // decided on the page the step produced: it may look, never move or enter
+  // anything, or it could produce its own outcome, as a `navigate` to the cart
+  // would after a Cart link that went home (`menu-cart-goes-home`, review).
+  let checkHeldToPage = false;
 
   for (let index = 0; index < allSteps.length; index++) {
     const { step: written, setup } = allSteps[index]!;
@@ -576,6 +583,8 @@ async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): 
     // step's own text is its first readable source: a value the step names is
     // one the model may type (design refuse-an-invented-value, D3).
     const recovery = new StepRecovery(written, step, declaredFiles);
+    if (checkHeldToPage) recovery.holdToThePage();
+    checkHeldToPage = false;
     // The acting model's record: the recovery's, plus the checks that failed
     // and what each action changed on the page (design
     // tell-the-agent-what-its-action-did, D1). The judge keeps the recovery's.
@@ -609,6 +618,23 @@ async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): 
     // How many actions had been performed when the page was last watched for
     // a late change, so each action is watched once.
     let watchedAfter = -1;
+    // Whether the page moved from `before` within the render watch, or left
+    // the application, by the end of it too. The watch reads no page that
+    // left. Its callers go back to the top of the loop either way, where the
+    // page is settled and its origin checked before anything reads it, so the
+    // model never decides on a snapshot older than the watch: a ref resolves
+    // against the last snapshot taken, which is the watch's (review).
+    // On the monotonic clock: the wall clock was measured jumping 13 s back
+    // and forth on a WSL machine, which stretched a 300 ms watch past 13 s.
+    const movedLate = async (before: string): Promise<boolean> => {
+      const deadline = performance.now() + renderWatchMs;
+      while (performance.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(RENDER_POLL_MS, Math.max(0, deadline - performance.now()))));
+        if (!inPage(page.url())) return true;
+        if (pageDiffers(before, withoutTabList(withoutRefs(mask(await takeSnapshot(page)))))) return true;
+      }
+      return !inPage(page.url());
+    };
     const endReplay = (why: string): void => {
       if (live === undefined) return;
       live = undefined;
@@ -690,16 +716,26 @@ async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): 
         if (pageActedOn !== undefined && lastReplayed?.changed && !pageDiffers(pageActedOn, withoutTabList(withoutRefs(mask(snap))))) {
           if (watchedAfter !== performed.length) {
             watchedAfter = performed.length;
-            const deadline = Date.now() + renderWatchMs;
-            let moved = false;
-            while (!moved && Date.now() < deadline) {
-              await new Promise((resolve) => setTimeout(resolve, Math.min(RENDER_POLL_MS, Math.max(0, deadline - Date.now()))));
-              if (!inPage(page.url())) break;
-              moved = pageDiffers(pageActedOn, withoutTabList(withoutRefs(mask(await takeSnapshot(page)))));
-            }
-            if (moved || !inPage(page.url())) continue;
+            if (!(await movedLate(pageActedOn))) endReplay('the page did not change after an action that had changed it');
+            continue;
           }
           endReplay('the page did not change after an action that had changed it');
+        }
+        // What a scroll brings arrives after it (design
+        // scroll-an-element-into-view, D7): an IntersectionObserver runs on a
+        // later frame, so the fetch or the timer it starts begins after the
+        // settle wait has returned on a network already idle, measured. Without
+        // this, the note would say the page did not change, which is how the
+        // model learns a list has ended. Watched the same way, once per scroll.
+        if (
+          pageActedOn !== undefined &&
+          performed[performed.length - 1]?.action === 'scroll' &&
+          watchedAfter !== performed.length &&
+          !pageDiffers(pageActedOn, withoutTabList(withoutRefs(mask(snap))))
+        ) {
+          watchedAfter = performed.length;
+          await movedLate(pageActedOn);
+          continue;
         }
         lastSnapshot = snap;
         // Recorded at the one point a snapshot crosses into a prompt, masked
@@ -975,6 +1011,20 @@ async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): 
               throw new StepFailure(lastResult);
             }
             continue;
+          }
+          // A check borrowed from the next step can pass this one, never fail
+          // it (design scroll-an-element-into-view, D8): the acting model is
+          // never told it (an-action-step-takes-the-next-check, D2), so it
+          // cannot do what the check alone needs, a scroll or a hover, and it
+          // repeated `done` until the step failed, 10 runs in 10. The step
+          // closes on its `done`, as it did before the join, and the check runs
+          // as its own step, where the model reads it and may look for it.
+          if (!judgment.pass && judgingDone && step !== written) {
+            lastResult = `the check after this step does not hold yet: ${judgment.reason}; the step closes on its done, and the check runs as its own step`;
+            emitAction(index, shown(), lastResult);
+            closed = { by: 'done' };
+            checkHeldToPage = true;
+            break;
           }
           const result = judgment.pass
             ? `ok: assertion passed: ${judgment.reason}`
