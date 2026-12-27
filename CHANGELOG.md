@@ -5,6 +5,12 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.43.0] — 2026-12-27
+
+Minor. A failure is easier to fix: the reports say what the browser saw go wrong, and `--json` gives
+the whole run to a coding agent or a script. What is selected, executed and judged does not change,
+and nor do the exit codes.
+
 ### Added
 
 - **A failed test says what the browser reported**
