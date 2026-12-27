@@ -27,7 +27,7 @@ The diff SHALL be computed against the repository in the current working directo
 ### Requirement: The diff names the work it excluded
 Wherever the system computes a diff for impact selection, it SHALL also inspect the working tree and SHALL report every change the diff did not include — staged, unstaged and untracked alike, `.gitignore` applied.
 
-The report SHALL name each such file together with the routes the `routes:` mapping gives it, or SHALL state that no `routes:` or `ignore:` glob classified it. It SHALL be written as a warning, separate from the impact report.
+The report SHALL name each such file together with the routes the impact mapping gives it, by glob or by import, and SHALL state when no `routes:` or `ignore:` glob classified it. It SHALL be written as a warning, separate from the impact report.
 
 The report SHALL NOT change what is selected or any exit code. The one gate that reads the same files is `--fail-on-unmapped`, as its own requirement states. A file the config's `ignore:` declares irrelevant SHALL NOT be reported, and neither SHALL a file already present in the diff, whose routes are selected regardless.
 
