@@ -149,6 +149,7 @@ h3{font-family:var(--body);font-weight:600;font-size:19px;margin:0 0 8px;letter-
 @media (max-width:860px){.reach{grid-template-columns:minmax(0,1fr);gap:20px}}
 .reach p{margin:0 0 12px;color:var(--muted);max-width:48ch}
 .reach p strong{color:var(--ink);font-weight:600}
+@media (max-width:480px){.reach .code pre{font-size:9.8px;padding:14px 10px}}
 .gains{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin-top:48px}
 @media (max-width:860px){.gains{grid-template-columns:minmax(0,1fr)}}
 .gains>div{padding:4px 28px 4px 0}
