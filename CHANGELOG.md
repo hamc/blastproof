@@ -5,6 +5,14 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.41.0] — 2026-12-27
+
+Minor. A suite can name the environments it runs in and the users it runs as, so one suite covers a
+local server, a preview and staging, and one run can compare what an admin and a member see. A
+config with neither runs its tests as before; two things around it change. A `verify` beside a
+strategy that never judged it now prints a warning, and the dry run's worst case is higher when a
+login has a `verify`, because it left those calls out.
+
 ### Added
 
 - **Named environments** ([#11](https://github.com/hamc/blastproof/issues/11)). A suite that runs
