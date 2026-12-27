@@ -5,6 +5,15 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **A failed test says what the browser reported**
+  ([#235](https://github.com/hamc/blastproof/issues/235)). The summary, JUnit and the HTML report
+  list the failed requests, uncaught exceptions and `console.error` lines of the step that failed,
+  and the failed requests and exceptions of the steps before it, since a form often breaks one step
+  before the check that notices. It never changes a verdict and is not shown to the model. An
+  address is printed without its query, and only for `base_url`'s origin and `allowed_origins`.
+
 ## [0.42.0] — 2026-12-27
 
 Minor. A change to a shared module now selects the tests of the pages that import it. Before, a file

@@ -133,6 +133,7 @@ it carries:
 | `<property name="score">` | the weighted score |
 | `<property name="llm_calls">` · `llm_tokens` | what the run spent |
 | `<skipped/>` on tests with no `routes:` | tests `--impacted` could not select |
+| `<failure>` | the reason, and in its text the failing step and [what the browser reported](./running.md#score-and-merge-gating): failed requests, exceptions, console errors |
 | `<property name="warnings">` · `<system-err>` | how many warnings the run printed, and their text |
 | `<property name="recovered_steps">` · `<system-out>` | how many steps passed only after a failed attempt, and on each such test, the step and what failed first ([what counts](./running.md#score-and-merge-gating)) |
 | `<property name="replayed_steps">` · `model_steps` · `healed_steps` | with [`replay`](./configuration.md#replay--repeating-what-passed-last-time) on: how the run's steps were decided |
@@ -147,8 +148,8 @@ none, which is not the same as a clean suite: the authoring check reads English
 only.
 
 **HTML** is the one to attach as an artifact when a run fails. It carries the
-same warnings right after the score, the per-step trace and the failure
-screenshot: embedded when the run referenced no `{{env.*}}` value, and otherwise
+same warnings right after the score, the per-step trace, what the browser
+reported before each failure, and the failure screenshot: embedded when the run referenced no `{{env.*}}` value, and otherwise
 only linked, because a screenshot cannot be masked.
 
 ```yaml

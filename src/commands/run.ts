@@ -324,6 +324,10 @@ export function printSummary(results: TestResult[]): void {
     console.log(`\nX ${r.summary} (${r.file})`);
     if (r.failedStep) console.log(`  failing step: ${r.failedStep}`);
     if (r.reason) console.log(`  reason: ${r.reason}`);
+    if (r.browserReported) {
+      console.log('  the browser reported:');
+      for (const line of r.browserReported) console.log(`    ${line}`);
+    }
     if (r.screenshot) console.log(`  screenshot: ${r.screenshot}`);
   }
 

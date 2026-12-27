@@ -115,6 +115,8 @@ details > summary { cursor:pointer; font-weight:600; }
   color:var(--fg); background:color-mix(in srgb, var(--fail) 8%, transparent);
   border-radius:0 6px 6px 0; }
 ol.steps { margin:.5rem 0 0; padding-left:1.25rem; }
+ul.reported { margin:0 0 .75rem; padding-left:1.25rem; overflow-wrap:anywhere;
+  font:.82rem/1.6 ui-monospace, monospace; }
 ol.steps li { margin:.15rem 0; }
 ol.steps li.failed { color:var(--fail); font-weight:600; }
 img.shot { max-width:100%; border:1px solid var(--line); border-radius:8px; margin-top:.75rem; }
@@ -181,6 +183,10 @@ async function renderTest(
     }
     if (result.reason) {
       parts.push(`      <p class="reason">${escapeHtml(result.reason)}</p>`);
+    }
+    if (result.browserReported) {
+      const lines = result.browserReported.map((line) => `<li>${escapeHtml(line)}</li>`).join('');
+      parts.push(`      <p><strong>The browser reported:</strong></p>\n      <ul class="reported">${lines}</ul>`);
     }
   }
 

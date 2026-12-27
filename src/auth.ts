@@ -344,7 +344,8 @@ async function fromSteps(options: AuthenticateOptions): Promise<AuthSession> {
 
     if (result.status === 'failed') {
       throw new AuthError(
-        `Authentication failed at step "${result.failedStep ?? 'unknown'}": ${result.reason ?? 'no reason given'}`,
+        `Authentication failed at step "${result.failedStep ?? 'unknown'}": ${result.reason ?? 'no reason given'}` +
+          (result.browserReported ? `\n${['the browser reported:', ...result.browserReported].join('\n  ')}` : ''),
       );
     }
 

@@ -142,9 +142,12 @@ export function renderJUnit(
       continue;
     }
     const reason = result.reason ?? 'test failed';
-    const body = result.failedStep
-      ? `failing step: ${result.failedStep}\n${reason}`
-      : reason;
+    const body = [
+      ...(result.failedStep ? [`failing step: ${result.failedStep}`] : []),
+      reason,
+      // In the body only: the message is the verdict's reason (design say-what-the-browser-reported, D6).
+      ...(result.browserReported ? ['', 'the browser reported:', ...result.browserReported.map((line) => `  ${line}`)] : []),
+    ].join('\n');
     lines.push(`${open}>`);
     lines.push(`    <failure message="${escapeXml(reason)}">${escapeXml(body)}</failure>`);
     lines.push('  </testcase>');
