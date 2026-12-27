@@ -5,6 +5,9 @@
 
   var DEMO_EMAIL = 'demo@blastproof.dev';
   var DEMO_PASSWORD = 'demo123';
+  // The store's own account, which sees what a shopper must not (auth.roles).
+  var ADMIN_EMAIL = 'admin@blastproof.dev';
+  var ADMIN_PASSWORD = 'admin123';
   var CART_KEY = 'blastproof-demo-cart';
 
   function getCart() {
@@ -99,6 +102,13 @@
     });
   }
 
+  // --- orders: refunds, for the store's own account only -----------------------
+  var refund = document.getElementById('order-refund');
+  if (refund) {
+    var mayRefund = currentUser().email === ADMIN_EMAIL;
+    refund.hidden = !mayRefund;
+  }
+
   // --- login ------------------------------------------------------------------
   var loginForm = document.getElementById('login-form');
   if (loginForm) {
@@ -106,7 +116,10 @@
       event.preventDefault();
       var email = document.getElementById('email').value.trim();
       var password = document.getElementById('password').value;
-      if (email === DEMO_EMAIL && password === DEMO_PASSWORD) {
+      var known =
+        (email === DEMO_EMAIL && password === DEMO_PASSWORD) ||
+        (email === ADMIN_EMAIL && password === ADMIN_PASSWORD);
+      if (known) {
         signIn(email);
         window.location.href = 'account.html';
       } else {

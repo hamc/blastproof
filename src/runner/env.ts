@@ -1,9 +1,10 @@
 const ENV_PLACEHOLDER = /\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 
 export class MissingEnvError extends Error {
-  constructor(readonly variable: string) {
+  /** `whose` says what referenced it, when the reader could not tell from the name. */
+  constructor(readonly variable: string, whose = '') {
     super(
-      `Environment variable ${variable} is referenced via {{env.${variable}}} but is not set. ` +
+      `${whose}Environment variable ${variable} is referenced via {{env.${variable}}} but is not set. ` +
         `Export it before running, e.g. \`export ${variable}=...\`.`,
     );
     this.name = 'MissingEnvError';
@@ -169,6 +170,11 @@ export class SecretsMask {
       }
       this.add(value, name);
     }
+  }
+
+  /** Registers the env vars referenced in `text` that are set: an unset one has no value to leak. */
+  registerSetFrom(text: string, env: EnvSource = process.env): void {
+    for (const name of referencedEnvVars(text)) this.add(env[name] ?? '', name);
   }
 
   /**

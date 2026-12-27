@@ -135,6 +135,8 @@ export interface TestResult {
   status: 'passed' | 'failed' | 'not-run';
   /** The device it ran as, when not the desktop default (spec device-emulation). */
   device?: string;
+  /** The role it ran as, when not the default session (design sign-in-as-a-named-role, D3). */
+  role?: string;
   steps: StepResult[];
   /** Failing step text + reason, for summary reporting. */
   failedStep?: string;

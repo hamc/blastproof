@@ -2,7 +2,8 @@
 
 Most journeys worth testing are behind a sign-in. Declare a recipe once in
 `.blastproof/config.yaml`; blastproof signs in **one time per run** and reuses
-that session for every test and for `plan`.
+that session for every test and for `plan`. A suite that compares users
+[names each one](#testing-as-different-users), and signs in once for each.
 
 It signs in only when the run can use the session. If every test in the
 selection declares `auth: false`, no login is performed, no session is
@@ -39,7 +40,9 @@ shape that erases its own evidence.
 
 ### `verify` is worth the extra model call
 
-It is optional and strongly recommended.
+It is optional and strongly recommended. It is judged after a login journey only:
+the other two strategies open no page to judge it on, so a `verify` beside one
+gets a warning and is not checked.
 
 Without it, a wrong password surfaces as *every test failing on a login wall* —
 N failures, none of which names the cause. You spend a full run and a full
@@ -158,7 +161,74 @@ steps:
   - submit the login form and verify the dashboard heading is shown
 ```
 
-`auth: false` on a test opts it out of the run's session entirely.
+`auth: false` on a test opts it out of every session.
+
+## Testing as different users
+
+Some bugs only show when you compare users: an admin action a member can see, a
+deactivated account that still reaches the dashboard. Name each kind of user
+under `auth.roles`, and say in each test which one it runs as.
+
+```yaml
+auth:
+  steps:                       # the default session, for tests that name no role
+    - navigate to /login
+    - fill the email field with {{env.MEMBER_EMAIL}}
+    - fill the password field with {{env.MEMBER_PASSWORD}}
+    - submit the login form
+  roles:
+    admin:
+      steps:
+        - navigate to /login
+        - fill the email field with {{env.ADMIN_EMAIL}}
+        - fill the password field with {{env.ADMIN_PASSWORD}}
+        - submit the login form
+      verify: the page shows the admin menu
+    api-client:
+      headers:
+        Authorization: "Bearer {{env.CLIENT_TOKEN}}"
+```
+
+```yaml
+summary: A member is never offered a refund
+steps:
+  - navigate to /orders
+  - verify no "Refund order" button is shown
+```
+
+```yaml
+summary: An admin can refund an order
+auth: admin
+steps:
+  - navigate to /orders
+  - verify the page shows the button "Refund order #BP-1001"
+```
+
+- Each role is a recipe of its own, with one of the three strategies and its own
+  `cache`, and `verify` if it signs in with `steps`. Nothing is inherited from the default one.
+- A run signs in once for each role its selected tests name, before the first
+  test. A role nobody selected is never signed in as, and its variables need not
+  be set. One that cannot sign in
+  stops the run with exit 2, naming the role.
+- A test naming a role the config does not define fails when it loads. It is
+  never run as somebody else.
+- `roles:` may stand alone. A test that names no role then runs signed out, and
+  the run says how many do.
+- A [named environment](./configuration.md) with an `auth` of its own replaces the
+  whole block, roles included, so it must define every role the suite names.
+- `plan` drafts with the default session.
+- A test runs as one user from start to finish. A journey that needs two at once
+  cannot be written.
+
+In a login journey, a `verify` that names something only that role sees is worth
+more here than anywhere: without it, an admin login that lands on a member's session is found
+only by the tests that happen to look.
+
+If a role uses `storage_state`, nothing checks whose session the file holds or
+whether it has expired, so give the role a test that asserts what only it sees.
+Keep its file out of git too. `init` ignores
+`.blastproof/auth.json` and `.blastproof/auth-*.json`; a project scaffolded before
+0.41.0 ignores only the first.
 
 ## What is not supported
 

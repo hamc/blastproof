@@ -120,8 +120,12 @@ describe('auth opt-out', () => {
     expect(parsed.auth).toBe(false);
   });
 
-  it('rejects a non-boolean', async () => {
-    const file = await writeTest('c.yaml', 'summary: A test\nauth: yes-please\nsteps:\n  - do it\n');
-    await expect(parseTestFile(file)).rejects.toThrow(/auth/);
+  it('reads a name as a role, and rejects anything else', async () => {
+    const file = await writeTest('c.yaml', 'summary: A test\nauth: admin\nsteps:\n  - do it\n');
+    expect((await parseTestFile(file)).auth).toBe('admin');
+    for (const value of ['3', '[admin]', '""']) {
+      const bad = await writeTest('d.yaml', `summary: A test\nauth: ${value}\nsteps:\n  - do it\n`);
+      await expect(parseTestFile(bad)).rejects.toThrow(/auth/);
+    }
   });
 });

@@ -1,0 +1,8 @@
+summary: The store's admin can refund an order
+priority: P1
+tags: [account, roles]
+routes: ["/orders"]
+auth: admin
+steps:
+  - navigate to /orders
+  - verify the page shows the button "Refund order #BP-1001"

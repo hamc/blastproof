@@ -164,44 +164,72 @@ const cookieSchema = z.object({
   url: z.string().optional(),
 });
 
-/**
- * Authentication recipe. Exactly one strategy, chosen by which field is present
- * (design D2): a plain-English login journey, a previously captured storage state,
- * or static headers/cookies. All three converge on one authenticated session (D1).
- */
-const authSchema = z
-  .object({
-    steps: z.array(z.string().min(1)).min(1).optional(),
-    storage_state: z.string().min(1).optional(),
-    headers: z.record(z.string()).optional(),
-    cookies: z.array(cookieSchema).min(1).optional(),
-    verify: z.string().min(1).optional(),
-    cache: z.boolean().default(false),
-  })
-  .superRefine((value, ctx) => {
-    const present: string[] = [];
-    if (value.steps) present.push('steps');
-    if (value.storage_state) present.push('storage_state');
-    if (value.headers || value.cookies) {
-      present.push([value.headers && 'headers', value.cookies && 'cookies'].filter(Boolean).join('+'));
-    }
+/** One way to sign in. */
+const authRecipeFields = z.object({
+  steps: z.array(z.string().min(1)).min(1).optional(),
+  storage_state: z.string().min(1).optional(),
+  headers: z.record(z.string()).optional(),
+  cookies: z.array(cookieSchema).min(1).optional(),
+  verify: z.string().min(1).optional(),
+  cache: z.boolean().default(false),
+});
 
-    if (present.length === 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          'configure one auth strategy: steps (login journey), storage_state (captured session), or headers/cookies',
-      });
-      return;
-    }
-    if (present.length > 1) {
-      // Silently preferring one would make a typo look like it worked.
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `configure exactly one auth strategy, found ${present.join(' and ')}`,
-      });
-    }
-  });
+/** The strategies a recipe configures; one is right, and `headers` with `cookies` is one. */
+export function authStrategies(value: Partial<z.infer<typeof authRecipeFields>>): string[] {
+  const present: string[] = [];
+  if (value.steps) present.push('steps');
+  if (value.storage_state) present.push('storage_state');
+  if (value.headers || value.cookies) {
+    present.push([value.headers && 'headers', value.cookies && 'cookies'].filter(Boolean).join('+'));
+  }
+  return present;
+}
+
+/**
+ * Exactly one strategy. None is accepted only where named roles stand alone, so
+ * not beside a `verify` or a `cache`: those say a default session was meant, and
+ * without its strategy every test that names no role would run signed out.
+ */
+function checkStrategies(value: z.infer<typeof authRecipeFields>, ctx: z.RefinementCtx, hasRoles = false): void {
+  const present = authStrategies(value);
+  if (present.length === 0 && !(hasRoles && value.verify === undefined && !value.cache)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message:
+        'configure one auth strategy: steps (login journey), storage_state (captured session), or headers/cookies',
+    });
+  }
+  if (present.length > 1) {
+    // Silently preferring one would make a typo look like it worked.
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `configure exactly one auth strategy, found ${present.join(' and ')}`,
+    });
+  }
+}
+
+const authRecipeSchema = authRecipeFields.superRefine((value, ctx) => checkStrategies(value, ctx));
+
+/** Where a `verify` is written beside a strategy that opens no page to judge it on. */
+function unjudgedVerifies(auth: AuthConfig | undefined): string[] {
+  if (!auth) return [];
+  const recipes: [string, AuthRecipe][] = [
+    ['auth', auth],
+    ...Object.entries(auth.roles ?? {}).map(([name, recipe]): [string, AuthRecipe] => [`auth.roles.${name}`, recipe]),
+  ];
+  return recipes.filter(([, recipe]) => recipe.verify !== undefined && !recipe.steps).map(([at]) => at);
+}
+
+/**
+ * Authentication. The recipe at the top is the default session, chosen by which
+ * field is present (design D2): a plain-English login journey, a previously
+ * captured storage state, or static headers/cookies. All three converge on one
+ * authenticated session (D1). `roles` names others a test can ask for (design
+ * sign-in-as-a-named-role, D1), and may stand alone.
+ */
+const authSchema = authRecipeFields
+  .extend({ roles: z.record(z.string().min(1), authRecipeSchema).optional() })
+  .superRefine((value, ctx) => checkStrategies(value, ctx, Object.keys(value.roles ?? {}).length > 0));
 
 /**
  * A route as a URL path: a leading slash and no glob metacharacter. `routes:`
@@ -329,6 +357,8 @@ export type BlastproofConfig = z.infer<typeof configSchema> & {
 export type LlmConfig = BlastproofConfig['llm'];
 export type BrowserConfig = BlastproofConfig['browser'];
 export type AuthConfig = NonNullable<BlastproofConfig['auth']>;
+/** One way to sign in: the default session's, or a role's. */
+export type AuthRecipe = Omit<AuthConfig, 'roles'>;
 export type BudgetConfig = NonNullable<BlastproofConfig['budget']>;
 export type FirstJudgeConfig = NonNullable<BlastproofConfig['first_judge']>;
 
@@ -499,10 +529,13 @@ function unwrapToObjectSchema(schema: z.ZodTypeAny): z.ZodObject<z.ZodRawShape> 
   return current instanceof z.ZodObject ? current : undefined;
 }
 
-/** The section schema under each name when `schema` is the `environments:` map, or `undefined`. */
-function environmentsOf(schema: z.ZodTypeAny): z.ZodTypeAny | undefined {
+/**
+ * The section schema under each name when `schema` is a map of names to
+ * sections (`environments:`, `auth.roles:`), or `undefined`.
+ */
+function sectionsOf(schema: z.ZodTypeAny): z.ZodTypeAny | undefined {
   const inner = schema instanceof z.ZodOptional ? schema.unwrap() : schema;
-  return inner instanceof z.ZodRecord && inner.valueSchema === environmentSchema ? environmentSchema : undefined;
+  return inner instanceof z.ZodRecord && unwrapToObjectSchema(inner.valueSchema) ? inner.valueSchema : undefined;
 }
 
 /**
@@ -519,8 +552,8 @@ export function findUnknownConfigKeys(
   path: string[] = [],
 ): string[] {
   if (data === null || typeof data !== 'object' || Array.isArray(data)) return [];
-  // `environments:` is a map of names to sections: a name is the user's, a key inside is ours.
-  const section = environmentsOf(schema);
+  // In a map of names to sections a name is the user's, and a key inside is ours.
+  const section = sectionsOf(schema);
   if (section) {
     return Object.entries(data).flatMap(([name, value]) => findUnknownConfigKeys(value, section, [...path, name]));
   }
@@ -612,6 +645,13 @@ export async function loadConfig(
     console.warn(
       `warning: unknown config key '${key}' in ${source} — this version of blastproof does not ` +
         'recognise it, so it has no effect.',
+    );
+  }
+
+  for (const at of unjudgedVerifies(result.data.auth)) {
+    console.warn(
+      `warning: ${at}.verify in ${source} is not checked: only a login journey (steps) is verified, so a ` +
+        'session that has expired, or is another user\'s, will not be noticed.',
     );
   }
 

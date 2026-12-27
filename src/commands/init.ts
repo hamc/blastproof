@@ -77,6 +77,13 @@ routes:
 # auth:
 #   headers:
 #     Authorization: "Bearer {{env.API_TOKEN}}"
+#
+# Tests that need another user name it with \`auth: admin\`. Each role is a recipe
+# like the ones above, signed in as only when a selected test asks for it:
+# auth:
+#   roles:
+#     admin:
+#       storage_state: .blastproof/auth-admin.json
 
 # CI tip: these settings can be overridden from the environment, so you never have
 # to commit a provider choice just to configure a pipeline. Precedence is
@@ -110,6 +117,7 @@ cache/
 # Captured sessions are live credentials — never commit them.
 .auth-state.json
 auth.json
+auth-*.json
 `;
 
 /**

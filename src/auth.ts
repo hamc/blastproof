@@ -1,6 +1,6 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import type { AuthConfig } from './config.js';
+import { authStrategies, type AuthConfig, type AuthRecipe } from './config.js';
 import type { AgentBrain } from './llm/brain.js';
 import type { AssertJudgment } from './llm/schemas.js';
 import { allowedOriginsFor, type PageLike } from './runner/actions.js';
@@ -23,6 +23,57 @@ export type { StorageState } from './session-capture.js';
 
 /** Where a captured session is cached when `auth.cache` is enabled (design D9). */
 export const AUTH_STATE_RELATIVE_PATH = path.join('.blastproof', '.auth-state.json');
+
+/** A role under `auth.roles`, or `undefined` for the default session. */
+export type Role = string | undefined;
+
+/** Which session a test asks for: `false` is none (design sign-in-as-a-named-role, D2). */
+export function roleOf(test: { auth: boolean | string }): Role | false {
+  return test.auth === true ? undefined : test.auth;
+}
+
+/** The recipe a role signs in with, or `undefined` when none is configured for it. */
+export function recipeOf(auth: AuthConfig | undefined, role: Role): AuthRecipe | undefined {
+  if (!auth) return undefined;
+  if (role !== undefined) return Object.hasOwn(auth.roles ?? {}, role) ? auth.roles![role] : undefined;
+  return authStrategies(auth).length > 0 ? auth : undefined;
+}
+
+/** Every recipe configured, the default's and each role's, for the run's mask. */
+export function allRecipes(auth: AuthConfig | undefined): { role: Role; recipe: AuthRecipe }[] {
+  if (!auth) return [];
+  const named = Object.entries(auth.roles ?? {}).map(([role, recipe]) => ({ role, recipe }));
+  return [{ role: undefined, recipe: auth }, ...named];
+}
+
+/**
+ * The sessions a selection needs, each once: a role no selected test names is
+ * not signed in as (designs skip-a-login-nothing-selected-needs D1,
+ * sign-in-as-a-named-role D3).
+ */
+export function rolesNeeded(auth: AuthConfig | undefined, tests: { auth: boolean | string }[]): Role[] {
+  const roles = new Set(tests.map(roleOf).filter((role): role is Role => role !== false));
+  return [...roles].filter((role) => recipeOf(auth, role) !== undefined);
+}
+
+/** Why a test's `auth:` cannot be satisfied, or `undefined`. Checked when the test loads (D2). */
+export function unknownRole(
+  auth: AuthConfig | undefined,
+  test: { auth: boolean | string },
+  environment?: string,
+): string | undefined {
+  const role = roleOf(test);
+  if (role === false || role === undefined || recipeOf(auth, role)) return undefined;
+  const names = Object.keys(auth?.roles ?? {});
+  // An environment's `auth` replaces the top-level one, roles included.
+  const where = environment === undefined ? '' : ` in environment ${environment}`;
+  return (
+    `auth: names the role "${role}", ` +
+    (names.length > 0
+      ? `and the config's auth.roles defines${where}: ${names.join(', ')}.`
+      : `and the config defines no auth.roles${where}.`)
+  );
+}
 
 export class AuthError extends Error {
   constructor(message: string) {
@@ -58,7 +109,13 @@ export interface BrowserLike {
 }
 
 export interface AuthenticateOptions {
-  auth: AuthConfig;
+  auth: AuthRecipe;
+  /**
+   * The role this recipe is for, `undefined` for the default session. Required
+   * for the reason `environment` is: left out at one caller, an admin's session
+   * would be cached as the default one, and every other test would run as admin.
+   */
+  role: Role;
   cwd: string;
   /**
    * The environment the run is for, when one was named. A cached session is
@@ -142,16 +199,25 @@ async function fromStorageState(file: string): Promise<AuthSession> {
   } catch {
     throw new AuthError(`Invalid JSON in auth.storage_state at ${file}.`);
   }
-  if (!isStorageState(parsed)) {
+  const session = sessionFrom(parsed);
+  if (!session) {
     throw new AuthError(
       `Invalid storage state at ${file}: expected an object with "cookies" and "origins" arrays.`,
     );
   }
-  // The cache keeps session storage and the environment's name beside Playwright's fields (design
-  // carry-the-whole-session, D5); Playwright must not be handed it.
-  const { sessionStorage, environment: _environment, ...storageState } = parsed as StorageState & {
+  return session;
+}
+
+/** The session a parsed state holds, or `undefined` when it is not one. */
+function sessionFrom(parsed: unknown): AuthSession | undefined {
+  if (!isStorageState(parsed)) return undefined;
+  // The cache keeps fields of ours beside Playwright's (designs
+  // carry-the-whole-session D5, name-the-environments-a-suite-runs-in D3,
+  // sign-in-as-a-named-role D4); Playwright must not be handed them.
+  const { sessionStorage, environment: _environment, roles: _roles, ...storageState } = parsed as StorageState & {
     sessionStorage?: unknown;
     environment?: unknown;
+    roles?: unknown;
   };
   return { storageState, ...(isSessionStorageSeed(sessionStorage) ? { sessionStorage } : {}) };
 }
@@ -160,7 +226,7 @@ async function fromStorageState(file: string): Promise<AuthSession> {
  * Builds a session from static values (design D2). `{{env.*}}` placeholders are
  * substituted here, so a token never has to be written into the config file.
  */
-function fromStatic(auth: AuthConfig, mask: SecretsMask): AuthSession {
+function fromStatic(auth: AuthRecipe, mask: SecretsMask): AuthSession {
   const session: AuthSession = {};
 
   if (auth.headers) {
@@ -254,7 +320,7 @@ async function fromSteps(options: AuthenticateOptions): Promise<AuthSession> {
       page,
       {
         path: '<auth>',
-        summary: 'authentication',
+        summary: options.role === undefined ? 'authentication' : `authentication as ${options.role}`,
         steps,
         priority: 'P0',
         tags: [],
@@ -386,29 +452,55 @@ async function checkWhereUsed(
   }
 }
 
-/** Reads the cached session, or undefined when absent, unusable or another environment's. */
-async function readCached(cwd: string, environment: string | undefined): Promise<AuthSession | undefined> {
+/** The cache file's content when it is this environment's, or an empty one. */
+async function readCache(cwd: string, environment: string | undefined): Promise<Record<string, unknown>> {
   try {
-    const file = path.join(cwd, AUTH_STATE_RELATIVE_PATH);
-    const { environment: captured } = JSON.parse(await readFile(file, 'utf8')) as { environment?: unknown };
-    if (captured !== environment) return undefined;
-    return await fromStorageState(file);
+    const parsed: unknown = JSON.parse(await readFile(path.join(cwd, AUTH_STATE_RELATIVE_PATH), 'utf8'));
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    const content = parsed as Record<string, unknown>;
+    return content.environment === environment ? content : {};
   } catch {
-    return undefined;
+    return {};
   }
 }
 
-/** Persists the captured session. Never logged: it is a live credential (design D7). */
-async function writeCached(cwd: string, environment: string | undefined, session: AuthSession): Promise<void> {
+/** The roles' sessions in a cache file, kept beside the default one (design sign-in-as-a-named-role, D4). */
+function cachedRoles(content: Record<string, unknown>): Record<string, unknown> {
+  const { roles } = content;
+  return typeof roles === 'object' && roles !== null && !Array.isArray(roles) ? (roles as Record<string, unknown>) : {};
+}
+
+/** Reads the cached session, or undefined when absent, unusable, or another environment's or role's. */
+async function readCached({ cwd, environment, role }: AuthenticateOptions): Promise<AuthSession | undefined> {
+  const content = await readCache(cwd, environment);
+  if (role === undefined) return sessionFrom(content);
+  const roles = cachedRoles(content);
+  return Object.hasOwn(roles, role) ? sessionFrom(roles[role]) : undefined;
+}
+
+/**
+ * Persists the captured session, keeping the other sessions of the same
+ * environment. Never logged: it is a live credential (design D7).
+ */
+async function writeCached({ cwd, environment, role }: AuthenticateOptions, session: AuthSession): Promise<void> {
   if (!session.storageState) return;
   const file = path.join(cwd, AUTH_STATE_RELATIVE_PATH);
-  await mkdir(path.dirname(file), { recursive: true });
-  const cached = {
+  const state = {
     ...session.storageState,
     ...(session.sessionStorage ? { sessionStorage: session.sessionStorage } : {}),
-    ...(environment !== undefined ? { environment } : {}),
   };
-  await writeFile(file, JSON.stringify(cached), 'utf8');
+  const before = await readCache(cwd, environment);
+  const roles = cachedRoles(before);
+  const content =
+    role === undefined
+      ? { ...state, ...(Object.keys(roles).length > 0 ? { roles } : {}) }
+      : { ...before, roles: { ...roles, [role]: state } };
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(
+    file,
+    JSON.stringify({ ...content, ...(environment !== undefined ? { environment } : {}) }),
+    'utf8',
+  );
 }
 
 /**
@@ -421,7 +513,7 @@ export async function authenticate(options: AuthenticateOptions): Promise<AuthSe
   const { auth, cwd } = options;
 
   if (auth.cache) {
-    const cached = await readCached(cwd, options.environment);
+    const cached = await readCached(options);
     if (cached) return cached;
   }
 
@@ -434,7 +526,7 @@ export async function authenticate(options: AuthenticateOptions): Promise<AuthSe
   }
 
   const session = await fromSteps(options);
-  if (auth.cache) await writeCached(cwd, options.environment, session);
+  if (auth.cache) await writeCached(options, session);
   return session;
 }
 

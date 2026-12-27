@@ -310,5 +310,19 @@
         "replace": "var reviewsLimit = REVIEW_BATCH;"
       }
     ]
+  },
+  {
+    "id": "refund-for-everyone",
+    "class": "literal",
+    "test": ".blastproof/tests/refund-shopper.yaml",
+    "step": "verify the page shows the heading \"Your orders\" and no \"Refund order\" button",
+    "bug": "the refund button meant for the store's admin is shown to every signed-in shopper",
+    "edits": [
+      {
+        "file": "app.js",
+        "find": "var mayRefund = currentUser().email === ADMIN_EMAIL;",
+        "replace": "var mayRefund = true;"
+      }
+    ]
   }
 ]

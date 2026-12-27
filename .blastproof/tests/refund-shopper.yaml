@@ -1,0 +1,7 @@
+summary: A shopper is never offered a refund button
+priority: P0
+tags: [account, roles]
+routes: ["/orders"]
+steps:
+  - navigate to /orders
+  - verify the page shows the heading "Your orders" and no "Refund order" button

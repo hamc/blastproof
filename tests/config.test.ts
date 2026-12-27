@@ -699,6 +699,45 @@ environments:
   });
 });
 
+describe('auth.roles (sign-in-as-a-named-role)', () => {
+  const load = async (auth: string) => {
+    await writeConfig(`base_url: http://localhost:4173\nauth:\n${auth}`);
+    return loadConfig(dir, {});
+  };
+
+  it('accepts roles beside the default session, or alone', async () => {
+    const both = await load('  steps: [sign in]\n  roles:\n    admin: { storage_state: a.json }\n');
+    expect(both.auth?.roles?.admin).toEqual({ storage_state: 'a.json', cache: false });
+    expect((await load('  roles:\n    admin: { storage_state: a.json }\n')).auth?.steps).toBeUndefined();
+  });
+
+  it('holds each role to one strategy, and an empty roles map to none', async () => {
+    await expect(load('  roles:\n    admin: { verify: signed in }\n')).rejects.toThrow(/auth\.roles\.admin.*one auth strategy/);
+    // A top-level verify or cache means a default session was meant (review of #12).
+    for (const own of ['verify: signed in', 'cache: true']) {
+      await expect(load(`  ${own}\n  roles:\n    admin: { headers: { X-Role: admin } }\n`)).rejects.toThrow(/one auth strategy/);
+    }
+    await expect(load('  roles:\n    admin: { steps: [a], storage_state: b }\n')).rejects.toThrow(/found steps and storage_state/);
+    await expect(load('  roles: {}\n')).rejects.toThrow(/one auth strategy/);
+  });
+
+  it('warns about a verify beside a strategy that has no page to judge it on', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warn.mockClear();
+    await load('  steps: [sign in]\n  verify: in\n  roles:\n    admin: { storage_state: a.json, verify: the admin menu is shown }\n');
+    expect(warn.mock.calls.flat().filter((line) => String(line).includes('is not checked'))).toEqual([
+      expect.stringContaining('auth.roles.admin.verify'),
+    ]);
+    warn.mockRestore();
+  });
+
+  it('names an unknown key inside a role', () => {
+    expect(
+      findUnknownConfigKeys({ base_url: 'x', auth: { roles: { admin: { stesp: [] } } } }),
+    ).toEqual(['auth.roles.admin.stesp']);
+  });
+});
+
 it('says a file cannot choose its own environment', async () => {
   vi.restoreAllMocks(); // earlier tests in this file leave their spies on
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

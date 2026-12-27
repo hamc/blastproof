@@ -76,7 +76,7 @@ summary: Applying a promo code updates the cart total
 priority: P0                    # P0 | P1 | P2 — default P1. Weighs 3 / 2 / 1 in the score.
 tags: [cart, checkout]          # optional, filterable with --tag
 routes: ["/cart", "/checkout"]  # URLs this test covers; --impacted selects on these
-auth: false                     # optional; a login test needs this
+auth: false                     # optional; a login test needs this. A name (auth: admin) runs as that role of the config's auth.roles
 device: Pixel 7                 # optional; a Playwright device name, for a phone-only interface
 files: [".blastproof/fixtures/photo.png"]  # optional; the only files a step may upload
 setup:                          # optional; runs before steps, fails the same way
