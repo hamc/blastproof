@@ -1,4 +1,4 @@
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ImportedFile } from '../impact.js';
 import type { BudgetSpend } from '../runner/budget.js';
@@ -44,7 +44,8 @@ export interface RunRecord {
   /** Dry run: the worst case, a maximum and not a prediction. */
   maxModelCalls?: number;
   results: TestResult[];
-  skipped: SkippedCase[];
+  /** Absent until the tests are selected. */
+  skipped?: SkippedCase[];
   warnings: RunWarning[];
   score?: number;
   minScore?: number;
@@ -60,7 +61,6 @@ export function newRecord(options: { dryRun?: boolean; minScore?: number }): Run
     minScore: options.minScore,
     errors: [],
     results: [],
-    skipped: [],
     warnings: [],
     secretsHeld: false,
   };
@@ -114,7 +114,7 @@ export function renderJson(record: RunRecord, exitCode: number | undefined, cwd:
         .filter((entry) => entry.declared !== undefined)
         .map((entry) => ({ file: entry.file, mappedTo: entry.declared, reaches: imported(entry) })),
       routes: impact.routes.map(({ route, covered }) => ({ route, covered })),
-      testsWithoutRoutes: record.skipped.map((test) => ({ file: relative(test.path), summary: test.summary })),
+      testsWithoutRoutes: record.skipped?.map((test) => ({ file: relative(test.path), summary: test.summary })),
     },
     selected: record.selected?.map(({ file, summary, priority, tags }) => ({ file: relative(file), summary, priority, tags })),
     tests: record.results.map((result) => ({
@@ -154,15 +154,12 @@ export function jsonTarget(options: { cwd: string; json?: string | boolean }): s
   return path.resolve(options.cwd, options.json === true || options.json === '' ? JSON_REPORT : options.json);
 }
 
-/** Written beside its place and moved into it, so a reader never meets half of it. */
+/** Written in place and not renamed into it: the path may be a link, a pipe or `/dev/stdout`, which a rename replaces. */
 async function writeJson(file: string, json: string): Promise<void> {
-  const partial = `${file}.${process.pid}.tmp`;
   try {
     await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(partial, json, 'utf8');
-    await rename(partial, file);
+    await writeFile(file, json, 'utf8');
   } catch (error) {
-    await rm(partial, { force: true }).catch(() => undefined);
     throw new ReportError(
       `Cannot write JSON report to ${file}: ${fsReason(error)}. Check that the path is writable and is not a directory.`,
     );

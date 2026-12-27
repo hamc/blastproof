@@ -8,7 +8,7 @@ On standard output, everything the run prints now would have to move to standard
 
 `--junit` defaults to a directory named after the session, which a program has to find out from the text it is trying not to parse. `run.json` is always in the same place.
 
-A fixed place can hold an old answer. A run that exits 2 on a bad config and leaves the last run's file would be read as that run's result. So the file is written as `unfinished` before the config is read, and again on every way out, an exception included. A killed run stays `unfinished`. Writing first also finds an unwritable path before a model call is paid for. The one case left is a flag the CLI rejects, where the path was never read. It is written beside its place and moved into it, so a reader never meets half a document.
+A fixed place can hold an old answer. A run that exits 2 on a bad config and leaves the last run's file would be read as that run's result. So the file is written as `unfinished` before the config is read, and again on every way out, an exception included. A killed run stays `unfinished`. Writing first also finds an unwritable path before a model call is paid for. The one case left is a flag the CLI rejects, where the path was never read. It is written in place: a rename would replace a link, a pipe or `/dev/stdout` given as the path.
 
 The command the user ran writes it, not a phase of it. The first version had `run` write it inside `test`, and the file said `passed` with exit code 0 while the drafts went on to end the command with 1 or 2.
 

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -223,7 +223,21 @@ describe('run --json', () => {
     await write({ '.blastproof/tests/cart.yaml': CART.replace('verify the total', 'fill in the email field') });
     mocks.changed.mockResolvedValue(['src/cart/a.ts']);
     expect(await run({ impacted: true, dryRun: true, failOnAuthoring: true })).toBe(EXIT_FAILED);
-    expect((await read()).impact).toMatchObject({ changedFiles: ['src/cart/a.ts'], routes: [{ route: '/cart' }] });
+    expect((await read()).impact).toEqual({
+      base: 'main',
+      changedFiles: ['src/cart/a.ts'],
+      ignoredFiles: [],
+      unclassifiedFiles: [],
+      mappingLeavesOut: [],
+      routes: [{ route: '/cart' }],
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')('writes through a link rather than over it', async () => {
+    await symlink('real.json', path.join(dir, 'link.json'));
+    await run({ json: 'link.json' });
+    expect((await lstat(path.join(dir, 'link.json'))).isSymbolicLink()).toBe(true);
+    expect(await read('real.json')).toMatchObject({ outcome: 'passed' });
   });
 
   it('takes an empty path for the default', async () => {
