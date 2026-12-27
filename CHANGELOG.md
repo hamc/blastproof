@@ -5,6 +5,13 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.42.0] — 2026-12-27
+
+Minor. A change to a shared module now selects the tests of the pages that import it. Before, a file
+nobody had mapped selected nothing. `--impacted` can therefore run more tests than it did, and
+never fewer, and `--fail-on-unmapped` still blocks on the same files. How a step is executed and
+judged does not change.
+
 ### Added
 
 - **Impact follows the imports** ([#1](https://github.com/hamc/blastproof/issues/1)). A changed
