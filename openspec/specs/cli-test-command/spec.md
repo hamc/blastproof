@@ -67,3 +67,10 @@ The `test` command SHALL support `--fail-on-unmapped`, with the same meaning it 
 #### Scenario: Pipeline blocked by an unclassified file
 - **WHEN** the user runs `blastproof test --fail-on-unmapped` and the diff changes a file matching no glob
 - **THEN** the process exits with code 1 and names the file
+
+### Requirement: Environment selection
+The `test` command SHALL support `--environment <name>`, with the meaning it carries on `run`, for both of its phases.
+
+#### Scenario: Both phases in one environment
+- **WHEN** the user runs `blastproof test --environment staging`
+- **THEN** the tests run and the drafts are read from staging's `base_url`

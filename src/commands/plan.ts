@@ -191,7 +191,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
     if (work.length === 0) {
       console.log('Nothing to generate: no affected route is missing coverage.');
     } else {
-      console.log(`Dry run: ${work.length} route(s) would generate a draft for, ${describeRunTarget(config)}:`);
+      console.log(`Dry run: ${work.length} route(s) would generate a draft for${config.environment === undefined ? '' : ` in ${describeRunTarget(config)}`}:`);
       for (const { route } of work) console.log(`  ${route}`);
     }
     console.log('Dry run: no browser launched, no LLM calls made.');
