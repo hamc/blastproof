@@ -88,25 +88,64 @@ describe('what the browser reported', () => {
       'console.error: message 2',
       'and 997 more during this step',
     ]);
-    for (const step of ['b', 'c', 'd', 'e', 'f']) {
+    for (const step of ['b', 'c', 'd', 'e', 'f', 'h']) {
       reports.startStep(step);
       respond(context, 500, `${APP}/${step}`);
     }
     reports.startStep('g');
-    expect(reports.lines(plain).map((line) => line.slice(0, 14))).toEqual(['earlier, in "f', 'earlier, in "e', 'earlier, in "d']);
+    expect(reports.lines(plain).map((line) => line.slice(0, 14))).toEqual([
+      'earlier, in "h',
+      'earlier, in "f',
+      'earlier, in "e',
+      'earlier, in "d',
+      'and 6 more in ',
+    ]);
   });
 
-  it('counts other origins and shows nothing of what they said', () => {
+  it('does not let missing images hide the request that broke', () => {
     const { context, reports } = browser();
     reports.startStep('a');
-    respond(context, 500, 'https://api.example.com/orders?token=abc', 'POST');
-    log(context, 'ad text', 'https://ads.example.com/ad.js');
-    raise(context, new Error('ad error'), 'https://ads.example.com/ad.js');
-    for (const n of [1, 2, 3]) respond(context, 404, `https://n${n}.example.com/`);
+    const page = (): void => {
+      for (const n of [1, 2, 3, 4]) respond(context, 404, `${APP}/${n}.png`);
+    };
+    page();
+    respond(context, 400, `${APP}/api/orders`, 'POST');
+    raise(context, new Error('boom'));
     expect(reports.lines(plain)).toEqual([
-      'not shown, from outside base_url and allowed_origins: https://api.example.com (1), ' +
-        'https://ads.example.com (2), https://n1.example.com (1) and 2 more origins',
+      `POST ${APP}/api/orders answered 400`,
+      'uncaught Error: boom',
+      `GET ${APP}/1.png answered 404`,
+      `GET ${APP}/2.png answered 404`,
+      `GET ${APP}/3.png answered 404`,
+      'and 1 more during this step',
     ]);
+    reports.startStep('b');
+    page();
+    reports.startStep('c');
+    respond(context, 404, `${APP}/1.png`);
+    expect(reports.lines(plain)).toEqual([
+      `GET ${APP}/1.png answered 404`,
+      `earlier, in "a": POST ${APP}/api/orders answered 400`,
+      'earlier, in "a": uncaught Error: boom',
+      `earlier, in "b": GET ${APP}/2.png answered 404`,
+      `earlier, in "b": GET ${APP}/3.png answered 404`,
+      'and 2 more in earlier steps',
+    ]);
+  });
+
+  it('names another origin with the method and status, and shows no path or text of it', () => {
+    const { context, reports } = browser();
+    reports.startStep('a');
+    log(context, 'ad text', 'https://ads.example.com/ad.js');
+    raise(context, new Error('ad error'), 'blob:https://ads.example.com/1234');
+    for (const n of [1, 2, 3]) respond(context, 404, `https://n${n}.example.com/`);
+    respond(context, 500, 'https://api.example.com/orders?token=abc', 'POST');
+    expect(reports.lines((text) => text.replace('ads', 'masked'))).toEqual([
+      'outside base_url and allowed_origins, so not shown in full: POST https://api.example.com answered 500, ' +
+        'errors from https://masked.example.com (2 times), GET https://n1.example.com answered 404, and 2 more',
+    ]);
+    for (let n = 0; n < 1000; n++) respond(context, 404, `https://m${n}.example.com/`);
+    expect(reports.lines(plain)[0]).toMatch(/, and 1002 more$/);
   });
 
   it('takes a report with no address of its own as the page’s', () => {
@@ -143,6 +182,64 @@ describe('what the browser reported', () => {
     expect(text).not.toMatch(/p@ss|word|other/);
   });
 
+  it('masks a secret in the forms an address and JSON give it', () => {
+    const mask = new SecretsMask();
+    mask.add('P@ss word', 'PW');
+    mask.add('a"b\\c-secret', 'QUOTED');
+    const { context, reports } = browser();
+    reports.startStep('a');
+    respond(context, 500, `${APP}/u/P@ss%20word/%ff`);
+    log(context, "Access to fetch at 'https://x.example/u/P@ss%20word' blocked");
+    log(context, JSON.stringify({ key: 'a"b\\c-secret' }));
+    log(context, 'at https://me:P@ss word@h.example/z');
+    expect(reports.lines((text) => mask.mask(text))).toEqual([
+      `GET ${APP}/u/[redacted PW]/\uFFFD answered 500`,
+      "console.error: Access to fetch at 'https://x.example/u/[redacted PW]' blocked",
+      'console.error: {"key":"[redacted QUOTED]"}',
+      'console.error: at https://h.example/z',
+    ]);
+  });
+
+  it('drops a value the browser had cut, which the mask cannot find', () => {
+    const { context, reports } = browser();
+    reports.startStep('a');
+    raise(context, new SyntaxError(`Unexpected token 'h', "hunter2-lo"... is not valid JSON`));
+    log(context, 'login failed {token: eyJhbGci…A1b2C3d4, code: 7}');
+    expect(reports.lines(plain)).toEqual([
+      `uncaught SyntaxError: Unexpected token 'h', "…" is not valid JSON`,
+      'console.error: login failed {token: … code: 7}',
+    ]);
+  });
+
+  it('drops the rest of a query that a space or a quote had split', () => {
+    const { context, reports } = browser();
+    reports.startStep('a');
+    log(context, `GET ${APP}/x?name=John Doe&token=s3cr3t`);
+    log(context, "/x?q='a'&token='s3cr3t'");
+    log(context, 'https://me:P@ss@h.example/z');
+    expect(reports.lines(plain).join('\n')).not.toMatch(/s3cr3t|token|ss@|me:/);
+  });
+
+  it('breaks up what a CI runner would take as a command', () => {
+    const { context, reports } = browser();
+    reports.startStep('##[group]a');
+    raise(context, new Error('##vso[task.setvariable]x'));
+    reports.startStep(`b ${'y'.repeat(100)}`);
+    raise(context, new Error('b'));
+    reports.startStep('c');
+    const text = reports.lines(plain).join('\n');
+    expect(text).toContain('# #vso[task');
+    expect(text).toContain('"# #[group]a"');
+    expect(text).toContain(`"b ${'y'.repeat(78)}…"`);
+  });
+
+  it('keeps no more of a huge message than it could ever show', () => {
+    const { context, reports } = browser();
+    reports.startStep('a');
+    for (const end of ['1', '2']) log(context, 'x'.repeat(100_000) + end);
+    expect(reports.lines(plain)).toEqual([expect.stringMatching(/^console\.error: x+… \(2 times\)$/)]);
+  });
+
   it('puts each report on one bounded line a terminal cannot act on', () => {
     const { context, reports } = browser();
     reports.startStep('a');
@@ -154,7 +251,7 @@ describe('what the browser reported', () => {
   });
 
   it('reads a message written to be slow in linear time', () => {
-    for (const hostile of ['/', '//', '//a', '[redacted', '[redacted a', '?', '//a@', ' ', '\n']) {
+    for (const hostile of ['/', '//', '//a', '[redacted', '[redacted a', '?', '//a@', '//', '&a', '&a=', '%2', '%25', '\\\\', '"', '…', ' ', '\n']) {
       const { context, reports } = browser();
       reports.startStep('a');
       log(context, `x${hostile.repeat(200_000)}x`);
@@ -176,7 +273,7 @@ describe('what the browser reported', () => {
 
 describe('a test whose page reports errors', () => {
   /** Two checks on a page whose request fails during the first; `second` is the second's verdict. */
-  async function run(second: boolean) {
+  async function run(second: boolean, extra: { mask?: (text: string) => string; allowedOrigins?: string[] } = {}) {
     const context = new EventEmitter();
     const inputs: unknown[] = [];
     const fake = {
@@ -193,7 +290,10 @@ describe('a test whose page reports errors', () => {
       },
       judge: async (...args) => {
         inputs.push(args);
-        if (args[0] === 'verify one') respond(context, 500, `${APP}/api/orders?token=hunter2`, 'POST');
+        if (args[0] === 'verify one') {
+          respond(context, 500, `${APP}/api/orders?token=hunter2`, 'POST');
+          if (extra.allowedOrigins) respond(context, 500, `${extra.allowedOrigins[0]}/pay`);
+        }
         const pass = args[0] === 'verify one' || second;
         return { pass, reason: pass ? 'shown' : 'not shown' } as Awaited<ReturnType<AgentBrain['judge']>>;
       },
@@ -214,6 +314,7 @@ describe('a test whose page reports errors', () => {
       timeoutMs: 100,
       maxRetries: 1,
       snapshot: async () => '- heading "Order"',
+      ...extra,
     });
     return { result, inputs: JSON.stringify(inputs), context };
   }
@@ -225,6 +326,15 @@ describe('a test whose page reports errors', () => {
     expect(result.browserReported).toEqual([line]);
     expect(inputs).not.toMatch(/api\/orders|answered 500/);
     expect(context.eventNames()).toEqual([]);
+  });
+
+  it('masks them with the run’s mask, and shows a declared origin', async () => {
+    const mask = (text: string): string => text.replaceAll('orders', '[redacted X]');
+    const { result } = await run(false, { mask, allowedOrigins: ['https://pay.example.com'] });
+    expect(result.browserReported).toEqual([
+      `earlier, in "verify one": POST ${APP}/api/[redacted X] answered 500`,
+      'earlier, in "verify one": GET https://pay.example.com/pay answered 500',
+    ]);
   });
 
   it('passes all the same, and carries nothing', async () => {

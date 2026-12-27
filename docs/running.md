@@ -93,7 +93,7 @@ X Guest checks out (.blastproof/tests/checkout.yaml)
     earlier, in "place the order": POST http://localhost:3000/api/orders answered 500
 ```
 
-It is a lead for whoever opens the report, never a verdict: a page that logs errors and does what the step asks passes, and neither the agent nor the judge is told. Only `base_url`'s origin and `allowed_origins:` are shown; the rest is counted by origin. What is left out of an address, and why, is in [Trust boundaries](./trust-boundaries.md).
+It is a lead for whoever opens the report, never a verdict: a page that logs errors and does what the step asks passes, and neither the agent nor the judge is told. Only `base_url`'s origin and `allowed_origins:` are shown in full. If your API is on another host or port, you see its origin, the method and the status; declare it to see the path. A script on another host that wraps `console.error`, as some error trackers do, makes the browser attribute your own lines to that host. What is left out of an address, and why, is in [Trust boundaries](./trust-boundaries.md).
 
 **A step that passed is not always a step that worked as written.** When one of a step's actions failed or was refused, or a check of it failed on the settled page, and the step then passed, the summary lists it after the failures, with what went wrong first:
 

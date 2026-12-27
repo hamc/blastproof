@@ -23,6 +23,9 @@ const BUTTONS: Record<string, string> = {
   'Throw text': "setTimeout(() => { throw 'plain text' })",
   Reject: "Promise.reject(new RangeError('out of stock'))",
   Log: "console.error('checkout failed', { code: 7 }, new Error('inner'))",
+  'Long token': "console.error('failed', { token: 'k3y'.repeat(80) })",
+  'Not JSON': "setTimeout(() => JSON.parse('hunter2-longer'))",
+  Images: "for (const n of [1, 2, 3, 4]) new Image().src = '/404/' + n; setTimeout(() => fetch('/api/orders', { method: 'POST' }), 50)",
   Refused: "fetch('/drop').catch(() => {})",
   Foreign: "const s = document.createElement('script'); s.src = 'OUTSIDE/ad.js'; document.body.append(s)",
   'Foreign API': "fetch('OUTSIDE/api').catch(() => {})",
@@ -55,7 +58,7 @@ const app = await listen((req, res) => {
     return;
   }
   if (pathname === '/next') return void res.end('<h1>Next</h1>');
-  res.statusCode = pathname === '/popup' ? 404 : 500;
+  res.statusCode = pathname === '/popup' || pathname.startsWith('/404/') ? 404 : 500;
   res.end('<h1>Error</h1>');
 });
 
@@ -65,18 +68,25 @@ const EXPECTED: Record<string, string[]> = {
   'Throw text': ['uncaught plain text'],
   Reject: ['uncaught RangeError: out of stock'],
   Log: [],
+  'Long token': [],
+  'Not JSON': [`uncaught SyntaxError: Unexpected token 'h', "…" is not valid JSON`],
   Refused: [`GET ${app.origin}/drop failed: net::ERR_EMPTY_RESPONSE`],
   Foreign: [],
   'Foreign API': [],
   Popup: [`GET ${app.origin}/popup answered 404`],
   Leave: [],
+  Images: [],
 };
 /** Console lines, shown for the failing step only (D2). A blocked call is logged by the application's own page. */
 const CONSOLE: Record<string, string[]> = {
+  'Long token': ['console.error: failed {token: …'],
   Log: ['console.error: checkout failed {code: 7} Error: inner'],
   'Foreign API': [`console.error: Access to fetch at '${outside.origin}/api' from origin '${app.origin}' has been blocked by CORS`],
 };
-const OUTSIDE: Record<string, number> = { Foreign: 2, 'Foreign API': 1 };
+const OUTSIDE: Record<string, string> = {
+  Foreign: `errors from ${outside.origin} (2 times)`,
+  'Foreign API': `GET ${outside.origin} failed: net::ERR_FAILED`,
+};
 
 const browser = await chromium.launch();
 let problems = 0;
@@ -103,12 +113,17 @@ async function scenario(name: string, sameStep: boolean): Promise<void> {
     renderWatchMs: 300,
   });
   const own = CONSOLE[name] ?? EXPECTED[name]!;
-  const count = OUTSIDE[name];
-  const last = count ? [`not shown, from outside base_url and allowed_origins: ${outside.origin} (${count})`] : [];
+  const foreign = OUTSIDE[name];
+  const last = foreign ? [`outside base_url and allowed_origins, so not shown in full: ${foreign}`] : [];
   const expected = sameStep
     ? [...own, ...last]
     : [...EXPECTED[name]!.map((text) => `earlier, in "press the button": ${text}`), ...last];
   const got = result.browserReported ?? [];
+  if (name === 'Images') {
+    // Four 404s in any order: the request behind them comes first, whatever they do.
+    expected.splice(0, expected.length, ...got);
+    expected[0] = `${sameStep ? '' : 'earlier, in "press the button": '}POST ${app.origin}/api/orders answered 500`;
+  }
   // A console line is Chromium's own rendering of its arguments, with a stack: only its start is ours to say.
   const ok = got.length === expected.length && got.every((text, i) => text.startsWith(expected[i]!));
   if (!ok) problems++;

@@ -50,6 +50,10 @@ const SKIPPED: SkippedCase[] = [
 ];
 
 describe('escapeXml', () => {
+  it('replaces the characters XML cannot hold', () => {
+    expect(escapeXml('a\ufffeb\uffffc\u0001d')).toBe('a\uFFFDb\uFFFDc\uFFFDd');
+  });
+
   it('escapes every XML-significant character', () => {
     expect(escapeXml(`a & b < c > d " e ' f`)).toBe(
       'a &amp; b &lt; c &gt; d &quot; e &apos; f',

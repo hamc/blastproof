@@ -8,7 +8,7 @@ When a step fails, the report has the step, the reason and a screenshot. It does
 - A failed test shows them in the console summary, in the JUnit `<failure>` body and in the HTML report. A failed sign-in shows them in its error.
 - The failed requests and exceptions of the steps before the failing one are shown too, each with its step. The issue asked for the failing step only. The usual case is a click that passes, the request behind it answering 500, and the next step's check failing.
 - It is evidence and decides nothing. No verdict, score or exit code changes, and neither the acting model nor the judge is told.
-- An address is printed without its query, fragment and user name. Reports from an origin outside `base_url` and `allowed_origins` are only counted, by origin.
+- An address is printed without its query, fragment and user name. Reports from an origin outside `base_url` and `allowed_origins` are counted by origin, with a request's method and status and no path or text.
 
 ## Non-goals
 

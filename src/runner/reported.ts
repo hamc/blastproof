@@ -9,16 +9,23 @@ import { printable } from '../diff.js';
 
 /** Kept per step and per kind; the rest is counted (D4). */
 const MAX_PER_KIND = 3;
-/** Shown from the steps before the one that failed, the nearest first (D2). */
-const MAX_EARLIER = 3;
-const MAX_ORIGINS = 3;
+/** Shown from the steps before the one that failed (D2). */
+const MAX_EARLIER = 4;
+/** Kept, and shown, of what came from other origins (D3). */
+const MAX_OUTSIDE_KEPT = 50;
+const MAX_OUTSIDE = 3;
 const MAX_TEXT = 200;
 const MAX_STEP_TEXT = 80;
+/** What is kept of one text until the test ends; far past what is shown, so the cut is not in it. */
+const MAX_KEPT_TEXT = 64_000;
 
-type Kind = 'request' | 'exception' | 'console';
-
-/** In the order they are printed: a flood of one must not hide another (D4). */
-const KINDS: readonly Kind[] = ['request', 'exception', 'console'];
+/**
+ * In the order they are printed (D4). A request is `broken` when it failed, was
+ * answered 5xx, or was meant to change something; a GET answered 4xx is
+ * `refused`, which a missing image is, and must not hide the first.
+ */
+const KINDS = ['broken', 'exception', 'refused', 'console'] as const;
+type Kind = (typeof KINDS)[number];
 
 interface Entry {
   /** As the browser gave it, unmasked. */
@@ -29,8 +36,16 @@ interface Entry {
 interface StepReports {
   step: string;
   kept: Record<Kind, Entry[]>;
-  /** How many reports were not kept. */
-  dropped: number;
+  /** How many reports of each kind were not kept. */
+  dropped: Record<Kind, number>;
+}
+
+function stepReports(step: string): StepReports {
+  return {
+    step,
+    kept: { broken: [], exception: [], refused: [], console: [] },
+    dropped: { broken: 0, exception: 0, refused: 0, console: 0 },
+  };
 }
 
 interface RequestLike {
@@ -49,42 +64,58 @@ interface ReportingContext {
   off(event: string, listener: (event: never) => void): unknown;
 }
 
-function webUrl(url: string | undefined): URL | undefined {
+/** The origin a report comes from, or `undefined` for an address that has none. A `blob:` has its maker's. */
+function originOf(url: string | undefined): string | undefined {
   try {
-    const parsed = new URL(url ?? '');
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed : undefined;
+    const { origin } = new URL(url ?? '');
+    return /^https?:/.test(origin) ? origin : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** A redaction label holds a space, and is part of the address around it. */
+const LABEL = String.raw`\[redacted(?: \w+)?\]`;
+const WORD = new RegExp(String.raw`(?:${LABEL}|[^\s"'\x60<>])+`, 'g');
+const USER = new RegExp(String.raw`//(?:${LABEL}|[^/\s?#])*@`, 'g');
+const PARAMETER = new RegExp(String.raw`&[\w.\-[\]%]+=["'\x60]?(?:${LABEL}|[^\s"'\x60<>&])*`, 'g');
+
 /**
- * Origin and path, the path decoded so the mask finds a secret however the URL
- * had encoded it. Never the query, the fragment or a user name: they carry
- * tokens the run was never told about, which no mask can recognise (D5).
+ * The addresses in a text without their query, fragment and user name, which
+ * carry tokens the run was never told about and no mask can recognise (D5). A
+ * parameter left behind by a query with a space or a quote in it goes too.
  */
-function withoutQuery(url: URL): string {
-  let path = url.pathname;
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    // Not valid percent-encoding: shown as it is.
-  }
-  return url.origin + path;
-}
-
-/** A run of non-space characters, with a redaction label, which holds a space, taken as one. */
-const WORD = /(?:\[redacted(?: \w+)?\]|[^\s"'`<>])+/g;
-
-/** The same for the addresses inside a message the page wrote (D5). */
 function withoutQueries(text: string): string {
   return text
-    .replace(/\/\/[^/@\s]*@/g, '//')
+    .replace(USER, '//')
     .replace(WORD, (word) => {
       const at = word.search(/[?#]/);
       if (at < 0) return word;
       return word.slice(0, at).includes('/') || word.slice(at).includes('=') ? word.slice(0, at) : word;
-    });
+    })
+    .replace(PARAMETER, '');
+}
+
+/**
+ * Without the pieces of a value the browser itself had cut, which the mask
+ * cannot find (D5): Chromium shortens a long string of a logged object around a
+ * `…`, and V8 quotes the start of what is not JSON.
+ */
+function withoutPieces(text: string): string {
+  const end = text.indexOf(' is not valid JSON');
+  const start = text.indexOf('"');
+  const whole = end >= 0 && start >= 0 && start < end ? `${text.slice(0, start)}"…"${text.slice(end)}` : text;
+  return whole.replace(WORD, (word) => (word.includes('…') ? '…' : word));
+}
+
+/** As `JSON.stringify` had them before it escaped them. */
+function unescaped(text: string): string {
+  return text.replace(/\\(["\\/nrt])/g, (_match, char: string) => ('nrt'.includes(char) ? ' ' : char));
+}
+
+/** Percent-encoding undone, whatever part of it is valid. */
+function decoded(text: string): string {
+  return text.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
 }
 
 function short(text: string, max: number): string {
@@ -92,99 +123,130 @@ function short(text: string, max: number): string {
 }
 
 /**
- * One line, safe to print. Masked before anything is cut out of it: a secret
- * that lost a piece is one the mask no longer finds (D5).
+ * One line, safe to print. The mask runs before anything is cut out, since it
+ * finds a secret only whole, and again on each form the text is brought to:
+ * an address encodes some characters of a secret and leaves others (D5).
  */
-function line(text: string, kind: Kind, mask: (text: string) => string): string {
-  const masked = mask(text);
-  const clean = kind === 'request' ? masked : withoutQueries(masked);
-  return short(printable(clean.replace(/\s+/g, ' ').trim()), MAX_TEXT);
+function line(text: string, mask: (text: string) => string, max = MAX_TEXT): string {
+  const whole = mask(unescaped(mask(text)));
+  const clean = mask(decoded(withoutQueries(withoutPieces(whole))));
+  // `##[` is a command to GitHub's runner anywhere in a line, and `##vso[` to Azure's.
+  return short(printable(clean.replace(/\s+/g, ' ').trim()).replace(/##(?=\[|vso\[)/g, '# #'), max);
 }
 
 export class BrowserReports {
-  private readonly steps: StepReports[] = [];
-  /** How many reports came from each origin outside the allowed ones (D3). */
+  private readonly steps: StepReports[] = [stepReports('')];
+  /** What came from outside the allowed origins: who and what, never its text or path (D3). */
   private readonly outside = new Map<string, number>();
+  private outsideDropped = 0;
   private readonly closers: (() => void)[] = [];
 
-  constructor(private readonly allowed: ReadonlySet<string>) {
-    this.steps.push({ step: '', kept: { request: [], exception: [], console: [] }, dropped: 0 });
-  }
+  constructor(private readonly allowed: ReadonlySet<string>) {}
 
   /** From now on, reports belong to `step`. What came before the first one, as the page opened, is the first's. */
   startStep(step: string): void {
     const first = this.steps[0]!;
     if (this.steps.length === 1 && first.step === '') first.step = step;
-    else this.steps.push({ step, kept: { request: [], exception: [], console: [] }, dropped: 0 });
+    else this.steps.push(stepReports(step));
   }
 
-  /** `from` is where the report comes from; one with no web address is the page's own. */
-  private add(kind: Kind, text: string, from: URL | undefined): void {
-    if (from === undefined) return;
-    if (!this.allowed.has(from.origin)) {
-      this.outside.set(from.origin, (this.outside.get(from.origin) ?? 0) + 1);
-      return;
-    }
+  private add(kind: Kind, whole: string): void {
+    const text = whole.slice(0, MAX_KEPT_TEXT);
     const step = this.steps[this.steps.length - 1]!;
     const same = step.kept[kind].find((entry) => entry.text === text);
     if (same) same.count++;
     else if (step.kept[kind].length < MAX_PER_KIND) step.kept[kind].push({ text, count: 1 });
-    else step.dropped++;
+    else step.dropped[kind]++;
+  }
+
+  private addOutside(what: string): void {
+    const count = this.outside.get(what);
+    if (count === undefined && this.outside.size >= MAX_OUTSIDE_KEPT) this.outsideDropped++;
+    else this.outside.set(what, (count ?? 0) + 1);
+  }
+
+  /** A script's report belongs to the script's origin, or to its page's when it has no address of its own. */
+  private fromScript(kind: Kind, text: string, at: string | undefined, page: string | undefined): void {
+    const origin = originOf(at) ?? originOf(page);
+    if (origin === undefined) return;
+    if (this.allowed.has(origin)) this.add(kind, text);
+    else this.addOutside(`errors from ${origin}`);
   }
 
   exception(error: unknown, at: string | undefined, page: string | undefined): void {
     const text = error instanceof Error ? [error.name, error.message].filter(Boolean).join(': ') : String(error);
-    this.add('exception', `uncaught ${text}`, webUrl(at) ?? webUrl(page));
+    this.fromScript('exception', `uncaught ${text}`, at, page);
   }
 
   consoleError(text: string, at: string | undefined, page: string | undefined): void {
     // Chromium's own line for a response this reports with its method and path.
     if (text.startsWith('Failed to load resource:')) return;
-    this.add('console', `console.error: ${text}`, webUrl(at) ?? webUrl(page));
+    this.fromScript('console', `console.error: ${text}`, at, page);
+  }
+
+  private request(kind: Kind, request: RequestLike, outcome: string): void {
+    const origin = originOf(request.url());
+    if (origin === undefined) return;
+    // The path without the query and the user name (D5).
+    if (this.allowed.has(origin)) this.add(kind, `${request.method()} ${origin}${new URL(request.url()).pathname} ${outcome}`);
+    else this.addOutside(`${request.method()} ${origin} ${outcome}`);
   }
 
   response(status: number, request: RequestLike): void {
     if (status < 400) return;
-    const url = webUrl(request.url());
-    if (url) this.add('request', `${request.method()} ${withoutQuery(url)} answered ${status}`, url);
+    this.request(status >= 500 || request.method() !== 'GET' ? 'broken' : 'refused', request, `answered ${status}`);
   }
 
   requestFailed(request: RequestLike): void {
     const why = request.failure()?.errorText ?? 'no reason given';
     // A navigation cancels what the page it leaves was still loading.
-    if (why === 'net::ERR_ABORTED') return;
-    const url = webUrl(request.url());
-    if (url) this.add('request', `${request.method()} ${withoutQuery(url)} failed: ${why}`, url);
+    if (why !== 'net::ERR_ABORTED') this.request('broken', request, `failed: ${why}`);
   }
 
   /**
    * What to show under the step that failed, the last one started: its own
-   * reports, then the exceptions and failed requests of the steps before it,
-   * the nearest first (D2). Empty when the browser reported nothing.
+   * reports, then those of the steps before it without their console lines
+   * (D2). Empty when the browser reported nothing.
    */
   lines(mask: (text: string) => string): string[] {
-    const shown = (step: StepReports, kind: Kind): string[] =>
-      step.kept[kind].map(({ text, count }) => line(text, kind, mask) + (count > 1 ? ` (${count} times)` : ''));
+    const times = (count: number): string => (count > 1 ? ` (${count} times)` : '');
     const failed = this.steps[this.steps.length - 1]!;
-    const lines = KINDS.flatMap((kind) => shown(failed, kind));
-    if (failed.dropped > 0) lines.push(`and ${failed.dropped} more during this step`);
+    const own = KINDS.flatMap((kind) => failed.kept[kind]);
+    const lines = own.map(({ text, count }) => line(text, mask) + times(count));
+    const more = KINDS.reduce((sum, kind) => sum + failed.dropped[kind], 0);
+    if (more > 0) lines.push(`and ${more} more during this step`);
 
-    const earlier = this.steps
-      .slice(0, -1)
-      .reverse()
-      .flatMap((step) =>
-        [...shown(step, 'request'), ...shown(step, 'exception')].map(
-          (text) => `earlier, in "${short(printable(mask(step.step).replace(/\s+/g, ' ').trim()), MAX_STEP_TEXT)}": ${text}`,
+    // The nearest step first, each report once, and a GET answered 4xx after
+    // everything else: a logo missing from every page hides nothing.
+    const seen = new Set(own.map((entry) => entry.text));
+    const before = this.steps.slice(0, -1).reverse();
+    const earlier = [['broken', 'exception'] as const, ['refused'] as const].flatMap((kinds) =>
+      before.flatMap(({ step, kept }) =>
+        kinds.flatMap((kind) =>
+          kept[kind].flatMap((entry) => {
+            if (seen.has(entry.text)) return [];
+            seen.add(entry.text);
+            return [{ step, ...entry }];
+          }),
         ),
-      );
-    lines.push(...earlier.slice(0, MAX_EARLIER));
+      ),
+    );
+    for (const { step, text, count } of earlier.slice(0, MAX_EARLIER)) {
+      lines.push(`earlier, in "${line(step, mask, MAX_STEP_TEXT)}": ${line(text, mask)}${times(count)}`);
+    }
+    const hidden =
+      earlier.slice(MAX_EARLIER).reduce((sum, entry) => sum + entry.count, 0) +
+      before.reduce((sum, { dropped }) => sum + dropped.broken + dropped.exception + dropped.refused, 0);
+    if (hidden > 0) lines.push(`and ${hidden} more in earlier steps`);
 
     if (this.outside.size > 0) {
-      const origins = [...this.outside].slice(0, MAX_ORIGINS).map(([origin, count]) => `${mask(origin)} (${count})`);
-      const rest = this.outside.size - origins.length;
+      // A server that answered 5xx first: an API nobody declared, more often than an advert.
+      const all = [...this.outside].sort(([a], [b]) => Number(/ answered 5\d\d$/.test(b)) - Number(/ answered 5\d\d$/.test(a)));
+      const rest = all.slice(MAX_OUTSIDE).reduce((sum, [, count]) => sum + count, this.outsideDropped);
       lines.push(
-        `not shown, from outside base_url and allowed_origins: ${origins.join(', ')}` +
-          (rest > 0 ? ` and ${rest} more origin${rest === 1 ? '' : 's'}` : ''),
+        'outside base_url and allowed_origins, so not shown in full: ' +
+          all.slice(0, MAX_OUTSIDE).map(([what, count]) => line(what, mask) + times(count)).join(', ') +
+          (rest > 0 ? `, and ${rest} more` : ''),
       );
     }
     return lines;

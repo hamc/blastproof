@@ -12,7 +12,8 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
   list the failed requests, uncaught exceptions and `console.error` lines of the step that failed,
   and the failed requests and exceptions of the steps before it, since a form often breaks one step
   before the check that notices. It never changes a verdict and is not shown to the model. An
-  address is printed without its query, and only for `base_url`'s origin and `allowed_origins`.
+  address is printed without its query. For an origin outside `base_url` and `allowed_origins`,
+  only the origin, method and status are.
 
 ## [0.42.0] — 2026-12-27
 
