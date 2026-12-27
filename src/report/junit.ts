@@ -19,7 +19,8 @@ const ESCAPES: Record<string, string> = {
  * are model- and user-authored, so any of them can carry XML-significant characters.
  */
 export function escapeXml(text: string): string {
-  return text.replace(/[&<>"']/g, (char) => ESCAPES[char]!);
+  // XML 1.0 has no way to write most control characters, escaped or not.
+  return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '\uFFFD').replace(/[&<>"']/g, (char) => ESCAPES[char]!);
 }
 
 /** Minimal shape of a test skipped as unrouted under `--impacted`. */

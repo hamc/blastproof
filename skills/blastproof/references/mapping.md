@@ -26,6 +26,8 @@ Do not confuse it with a test's own `routes:` field, which is a **list** of rout
 
 Nothing is ignored by default. A file nobody has classified is exactly the risk `--fail-on-unmapped` exists to surface.
 
+A changed file no glob matches also selects the tests of the pages that import it, and the impact report shows the path. It is still unclassified, because an import can be missed. When the report says a mapped file is also imported from another route, either add the route or be able to say why that page cannot break.
+
 ## What `ignore:` is for, and the line not to cross
 
 `ignore:` means *this file cannot change what a user sees*. Documentation, licences, CI workflows, editor configuration.
@@ -34,7 +36,7 @@ It does not mean *I do not know which pages this affects*.
 
 The distinction matters because of how the check behaves under pressure. When `--fail-on-unmapped` goes red, there are two ways to make it green:
 
-- Add the file to `routes:` — which requires knowing which pages it can break.
+- Add the file to `routes:` — which requires knowing which pages it can break. When other files import it, the message names the routes they are mapped to: start from those, and add any page the imports cannot show.
 - Add the file to `ignore:` — one line, works every time, silences the check for that path permanently.
 
 The second is always cheaper, and it is always available. Taking it turns the check that exists to force classification into a check satisfied by the classification that means *do not look at this*. The suite still passes; it just stops covering the code.

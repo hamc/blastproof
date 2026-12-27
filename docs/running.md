@@ -47,7 +47,18 @@ ignore:
 
 The key is the file glob and the value is the routes it can affect — the opposite way round from a test file's own `routes:`, which is a plain list of the routes that test covers. Inverted, the map matches nothing at all and every run reports a diff that affected no page, so `blastproof` refuses a map written that way rather than running green against it.
 
-Every changed file lands in one of three buckets: it matches `routes:` and contributes them, matches `ignore:` and is knowingly irrelevant, or **matches neither — nobody has said what it affects**. `--fail-on-unmapped` blocks on that third case, naming the files and both ways to resolve them.
+**A changed file no glob matches also selects the tests of the pages that import it**, directly or through other files, and the report shows how it got there:
+
+```
+  1 unclassified, matched by no routes: or ignore: glob:
+      src/lib/money.ts
+        imported by src/cart/total.ts: /cart
+        imported by src/lib/tax.ts, imported by src/orders/list.ts: /orders
+```
+
+Each path stops at the first file a glob matches, so your router, which imports every page, does not make every change select every test. Imports are read from the source of JavaScript and TypeScript files, Vue, Svelte and Astro components and stylesheets, following `tsconfig.json` paths, packages of the same repository and `package.json` `imports`. No model is called. Some imports cannot be seen: most aliases declared only in a bundler's configuration, a path computed at run time, files a framework joins by convention.
+
+Every changed file lands in one of three buckets: it matches `routes:` and contributes them, matches `ignore:` and is knowingly irrelevant, or **matches neither — nobody has said what it affects**. `--fail-on-unmapped` blocks on that third case, naming the files, the routes they are imported from and both ways to resolve them. It blocks on a file its imports explain too: an import that was missed would otherwise turn a red into a green, so the imports add tests and never vouch for a file.
 
 **The diff is `git diff <base>...HEAD`, so it compares commits.** Work you have not committed — edited, staged or untracked — is not in it. That is the right comparison in CI, where everything is committed by the time the workflow runs, and the wrong one on the machine you are writing the change on: a run against a dirty working tree selects from your last commit, not from your editor.
 
@@ -57,7 +68,7 @@ It says so rather than leaving you to notice. Any working-tree change the diff e
 
 **Nothing is ignored by default**, on purpose: a default that guesses on your behalf would hide the first files worth thinking about. The flag is additive — a run can meet `--min-score` and still be blocked here, because "the tests I ran passed" and "something changed that nobody classified" are different claims.
 
-Its limit is worth knowing: it catches files that are *unclassified*, not *misclassified*. A shared module mapped to one route when it can break five still slips through. Impact by import graph is the fix, and blastproof does not do it yet.
+It blocks on files that are *unclassified*, not *misclassified*. A shared module mapped to `/cart` and also imported from `/orders` is named in the impact report, with the importer. Your mapping still decides what runs: a file can be imported by a page it cannot affect, and only you know that. An importer mapped to all of the file's routes and more, as a router is, is not named.
 
 ## Score and merge gating
 

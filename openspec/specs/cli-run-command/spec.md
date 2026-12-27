@@ -134,7 +134,7 @@ The `run` command SHALL support `--html [path]`, writing a self-contained HTML r
 - **THEN** both files are written and both paths are reported
 
 ### Requirement: Fail on unclassified files
-The `run` command SHALL support `--fail-on-unmapped`, failing the run with exit code 1 when the diff contains a file matching neither a `routes:` glob nor an `ignore:` glob. The failure message SHALL name the unclassified files and state both resolutions: mapping them in `routes:` or declaring them irrelevant in `ignore:`.
+The `run` command SHALL support `--fail-on-unmapped`, failing the run with exit code 1 when the diff contains a file matching neither a `routes:` glob nor an `ignore:` glob. The failure message SHALL name the unclassified files and state both resolutions: mapping them in `routes:` or declaring them irrelevant in `ignore:`. A file that mapped files import SHALL count as well, and the message SHALL name the routes it is imported from.
 
 A file changed in the working tree but absent from the diff (staged, unstaged or untracked, with `.gitignore` applied) SHALL count toward the same failure when it matches neither a `routes:` glob nor an `ignore:` glob. The message SHALL name such a file as uncommitted. It SHALL also state that an uncommitted file that is not part of the change can be stashed or added to `.gitignore`. An uncommitted file matching a `routes:` glob or an `ignore:` glob SHALL NOT count.
 
@@ -171,6 +171,10 @@ When the flag is set and the working tree cannot be read, the run SHALL fail wit
 #### Scenario: Without the flag
 - **WHEN** the diff or the working tree contains an unclassified file and the flag is not set
 - **THEN** the file is reported and the exit code is unaffected
+
+#### Scenario: A shared module mapped files import
+- **WHEN** the diff changes `src/lib/money.ts`, which matches no glob and is imported by a file mapped to `/cart`
+- **THEN** the process exits with code 1 and names the file and `/cart`
 
 ### Requirement: Budget and deadline flags
 The `run` command SHALL accept `--max-llm-calls <n>`, `--max-tokens <n>` and `--max-duration <seconds>`, each overriding the corresponding config value. A non-positive or non-numeric value SHALL be a usage error.
