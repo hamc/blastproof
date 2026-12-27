@@ -49,7 +49,7 @@ The report SHALL open with the run score, the pass and fail counts, and — when
 - **THEN** the report shows no score and no gate verdict, and says no test executed
 
 ### Requirement: Failure detail
-Each failed test SHALL show its failing step and the failure reason. Passing tests SHALL be present but collapsed.
+Each failed test SHALL show its failing step and the failure reason, and SHALL list what the browser reported, escaped, when it reported anything. Passing tests SHALL be present but collapsed.
 
 When a screenshot exists and the run held no secret, the failed test SHALL show the image. When the run held a secret, it SHALL instead state that the screenshot was withheld because the run handled secrets, and give the screenshot's path relative to the report's location, as a link.
 
@@ -68,6 +68,10 @@ When a screenshot exists and the run held no secret, the failed test SHALL show 
 #### Scenario: Missing screenshot degrades gracefully
 - **WHEN** a failed test's screenshot file cannot be read, in a run that held no secret
 - **THEN** the report is still produced, noting the screenshot is unavailable
+
+#### Scenario: The browser reported something
+- **WHEN** a request of the failing step answered 500
+- **THEN** the report lists that request after the reason
 
 ### Requirement: HTML escaping
 All interpolated text SHALL be HTML-escaped, covering `&`, `<`, `>`, `"` and `'`.

@@ -20,6 +20,7 @@ import { StepRecovery, describeAction, type StepHistoryEntry } from './recovery.
 import { isDialogRef, watchDialogs } from './dialog.js';
 import { watchFileChoosers } from './filechooser.js';
 import { TabSet, withoutTabList } from './tabs.js';
+import { watchBrowserReports, type BrowserReports } from './reported.js';
 import { withNextCheck } from './authoring.js';
 import {
   replayedDecision,
@@ -142,6 +143,12 @@ export interface TestResult {
   failedStep?: string;
   reason?: string;
   screenshot?: string;
+  /**
+   * What the browser reported up to the failure, one printable line each,
+   * masked (design say-what-the-browser-reported). Absent on a test that did
+   * not fail, and when it reported nothing.
+   */
+  browserReported?: string[];
   durationMs: number;
   /** With replay on: what to save for this test (design replay-the-actions-of-a-passing-step, D6). */
   replay?: ReplayOutcome;
@@ -372,9 +379,11 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
     dialogs: await watchDialogs(opened, boundary, options.onHiddenDialog),
     choosers: watchFileChoosers(opened),
   }));
+  const reports = watchBrowserReports(page, boundary);
   try {
-    return await runTest(tabs, test, options);
+    return await runTest(tabs, reports, test, options);
   } finally {
+    reports.close();
     await tabs.close();
   }
 }
@@ -387,7 +396,12 @@ export async function executeTest(page: PageLike, test: TestFile, options: Execu
 export const UNREQUESTED_CHOOSER_NOTE =
   '; a file chooser opened and nothing was chosen. To choose a file, use upload on this element.';
 
-async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): Promise<TestResult> {
+async function runTest(
+  tabs: TabSet,
+  reports: BrowserReports,
+  test: TestFile,
+  options: ExecutorOptions,
+): Promise<TestResult> {
   // The current tab and its watches (design follow-a-new-tab, D1, D5),
   // changed only by `followTabs`, just before a snapshot.
   let page = tabs.current;
@@ -559,6 +573,7 @@ async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): 
     const following = allSteps[index + 1];
     const step = withNextCheck(written, following?.setup === setup ? following.step : undefined);
     const stepStartedAt = Date.now();
+    reports.startStep(written);
     onEvent({ type: 'step-start', index, total: allSteps.length, step: mask(written), setup });
 
     let iterations = 0;
@@ -1372,6 +1387,7 @@ async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): 
     }
   }
 
+  const browserReported = failure ? reports.lines(mask) : [];
   return {
     file: test.path,
     summary: test.summary,
@@ -1382,6 +1398,7 @@ async function runTest(tabs: TabSet, test: TestFile, options: ExecutorOptions): 
     failedStep: failure?.step,
     reason: failure?.reason,
     screenshot,
+    ...(browserReported.length > 0 ? { browserReported } : {}),
     ...(replay ? { replay: replayOutcome } : {}),
     durationMs: Date.now() - startedAt,
   };

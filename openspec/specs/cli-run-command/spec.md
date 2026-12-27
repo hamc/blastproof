@@ -25,11 +25,15 @@ The `run` command SHALL support `--tag <tag>` (repeatable), `--priority <P0|P1|P
 - **THEN** only tests whose summary contains "checkout" (case-insensitive) execute
 
 ### Requirement: Console reporting
-The `run` command SHALL print per-step progress and a final summary table with per-test status, duration, and failure reasons; failure screenshots SHALL be written under `.blastproof/reports/<session>/`.
+The `run` command SHALL print per-step progress and a final summary table with per-test status, duration, and failure reasons; failure screenshots SHALL be written under `.blastproof/reports/<session>/`. A failed test SHALL list what the browser reported, when it reported anything.
 
 #### Scenario: Summary output
 - **WHEN** a run finishes
 - **THEN** the console shows passed/failed counts and each failed test lists its failing step and reason
+
+#### Scenario: The browser reported something
+- **WHEN** a request of the failing step answered 500
+- **THEN** the failed test lists that request under its reason
 
 ### Requirement: Exit codes
 Without `--min-score`, the `run` command SHALL exit with code 0 when all executed tests pass and 1 when any test fails. With `--min-score <n>`, the threshold decides instead: exit 0 when the score is at least `n`, 1 otherwise. A run stopped by its budget or deadline SHALL exit 1 in both modes, since its result is incomplete rather than passing. Exit code 2 is reserved for usage/config errors in all modes.

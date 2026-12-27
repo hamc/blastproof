@@ -20,7 +20,7 @@ const ESCAPES: Record<string, string> = {
  */
 export function escapeXml(text: string): string {
   // XML 1.0 has no way to write most control characters, escaped or not.
-  return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '\uFFFD').replace(/[&<>"']/g, (char) => ESCAPES[char]!);
+  return text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/g, '\uFFFD').replace(/[&<>"']/g, (char) => ESCAPES[char]!);
 }
 
 /** Minimal shape of a test skipped as unrouted under `--impacted`. */
@@ -142,9 +142,12 @@ export function renderJUnit(
       continue;
     }
     const reason = result.reason ?? 'test failed';
-    const body = result.failedStep
-      ? `failing step: ${result.failedStep}\n${reason}`
-      : reason;
+    const body = [
+      ...(result.failedStep ? [`failing step: ${result.failedStep}`] : []),
+      reason,
+      // In the body only: the message is the verdict's reason (design say-what-the-browser-reported, D6).
+      ...(result.browserReported ? ['', 'the browser reported:', ...result.browserReported.map((line) => `  ${line}`)] : []),
+    ].join('\n');
     lines.push(`${open}>`);
     lines.push(`    <failure message="${escapeXml(reason)}">${escapeXml(body)}</failure>`);
     lines.push('  </testcase>');

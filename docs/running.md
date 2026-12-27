@@ -83,6 +83,18 @@ blastproof run --min-score 80    # one failing P2 is tolerated
 
 **The verdict behind that number is pinned, and that is not the same as reproducible.** The model call that decides whether a step passed runs at temperature 0, so the same page and the same expectation are not re-sampled into a different answer — a gate that flips on identical input teaches people to re-run until green, which is worse than no gate. What pinning does not survive: provider-side batching, floating point, and a gateway routing two calls to different providers or quantizations. Expect far less variance, not a guarantee of the same output twice.
 
+**A failed test says what the browser reported.** Under the step's reason, the summary and both reports list the requests that failed or answered 4xx or 5xx, the uncaught exceptions and the `console.error` lines of that step, and the failed requests and exceptions of the steps before it:
+
+```
+X Guest checks out (.blastproof/tests/checkout.yaml)
+  failing step: verify the page confirms the order
+  reason: assertion failed: The page still shows the checkout form …
+  the browser reported:
+    earlier, in "place the order": POST http://localhost:3000/api/orders answered 500
+```
+
+It is a lead for whoever opens the report, never a verdict: a page that logs errors and does what the step asks passes, and neither the agent nor the judge is told. Only `base_url`'s origin and `allowed_origins:` are shown in full. If your API is on another host or port, you see its origin, the method and the status; declare it to see the path. A script on another host that wraps `console.error`, as some error trackers do, makes the browser attribute your own lines to that host. What is left out of an address, and why, is in [Trust boundaries](./trust-boundaries.md).
+
 **A step that passed is not always a step that worked as written.** When one of a step's actions failed or was refused, or a check of it failed on the settled page, and the step then passed, the summary lists it after the failures, with what went wrong first:
 
 ```

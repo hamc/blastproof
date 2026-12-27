@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -467,6 +468,22 @@ describe('authenticate: steps strategy', () => {
       expect(brain.judgeCalls).toBe(2);
     });
   });
+
+  it('says what the browser reported when the sign-in fails', async () => {
+    const context = new EventEmitter();
+    const page = Object.assign(fakeSnapshotPage('- heading "Sign in"'), { context: () => context });
+    const brain: AgentBrain = {
+      ...stubBrain(),
+      nextAction: async () => {
+        const request = { url: () => 'http://localhost:4173/api/session', method: () => 'POST' };
+        context.emit('response', { status: () => 503, request: () => request });
+        return { action: 'fail', reasoning: 'nothing happened' };
+      },
+    };
+    await expect(authenticate(options({ steps: ['sign in'], cache: false }, brain, fakeBrowserWithPage(page)))).rejects.toThrow(
+      /nothing happened\nthe browser reported:\n {2}POST http:\/\/localhost:4173\/api\/session answered 503/,
+    );
+  }, 10_000);
 
   it('propagates a provider refusal as itself, not as an AuthError (#125)', async () => {
     // Reproduced: a 402 during the login journey read "Authentication failed at
