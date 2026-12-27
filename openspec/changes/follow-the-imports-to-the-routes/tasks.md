@@ -14,4 +14,4 @@
 ## 3. Documentation
 
 - [x] 3.1 `docs/running.md`, the skill's `mapping.md`, AGENTS.md, CHANGELOG
-- [ ] 3.2 Archive in the same pull request
+- [x] 3.2 Archive in the same pull request

@@ -45,11 +45,11 @@ function classifier(routes: Record<string, string[]>, ignore: string[]) {
 }
 
 /**
- * The mapped files a file's importers lead to, one for each route that adds to `declared`: up from it, breadth first, to the
- * first file on each path that a glob matches (design D3). It does not go past a
- * mapped file: that mapping is somebody's statement of what the file affects,
- * and past it is the application's root, which imports every page and would
- * select every test for every change.
+ * The mapped files a file's importers lead to, one for each route that adds to
+ * `declared`: up from it, breadth first, to the first file on each path that a glob
+ * matches (design D3). It does not go past a mapped file: that mapping is somebody's
+ * statement of what the file affects, and past it is the application's root, which
+ * imports every page and would select every test for every change.
  */
 function mappedImporters(
   file: string,

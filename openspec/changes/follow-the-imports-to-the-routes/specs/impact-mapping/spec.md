@@ -23,7 +23,7 @@ When a changed file matches a `routes:` glob and is imported from a route its ow
 - **THEN** nothing is reported
 
 ### Requirement: Imports that cannot be read
-When the repository's imports cannot be read, the system SHALL say so, SHALL map by globs alone, and SHALL NOT fail the run for that reason. Reading them SHALL be bounded in time, and one that takes longer SHALL count as one that failed.
+When the repository's imports cannot be read, the system SHALL say so, SHALL map by globs alone, and SHALL NOT fail the run for that reason. Reading them SHALL stop at a time limit, checked before each import is resolved, and SHALL then count as having failed.
 
 #### Scenario: The listing of files fails
 - **WHEN** git cannot list the repository's files

@@ -445,6 +445,13 @@ describe('run --impacted follows the imports of a real repository', () => {
     expect(text()).not.toContain('bundle.js:');
   });
 
+  it.skipIf(process.platform === 'win32')('makes the name of an untracked file safe to print', async () => {
+    await write({ 'src/lib/q\u001b[2J.ts': 'export {};\n' });
+    await run();
+    expect(text()).toContain('src/lib/q\uFFFD[2J.ts');
+    expect(text()).not.toContain('\u001b');
+  });
+
   it.skipIf(process.platform === 'win32')('does not follow a link', async () => {
     const outside = await mkdtemp(path.join(tmpdir(), 'blastproof-outside-'));
     await writeFile(path.join(outside, 'x.ts'), "import '../lib/money';\n");
