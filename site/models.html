@@ -114,7 +114,7 @@ table.bench td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
       <li><a href="/models" aria-current="page">Benchmarks</a></li>
       <li><a href="/notes/">Notes</a></li>
       <li><a href="https://github.com/hamc/blastproof">GitHub</a></li>
-      <li><a class="ver" id="ver" href="https://github.com/hamc/blastproof/releases/latest" style="text-decoration:none">v0.27.0</a></li>
+      <li><a class="ver" id="ver" href="https://github.com/hamc/blastproof/releases/latest" style="text-decoration:none">v0.42.0</a></li>
     </ul>
   </header>
 
@@ -212,11 +212,11 @@ table.bench td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
       <span class="label">Measure your own</span>
       <div>
         <h2>Any model, one command.</h2>
-        <p>The benchmark ships with the repository. It runs the demo app's suite on the app as it is, and on ten copies with one bug planted each, five times over. Through any OpenAI-compatible gateway:</p>
+        <p>The benchmark ships with the repository. It runs the demo app's suite on the app as it is, and on 22 copies with one bug planted each, five times over. The results above come from an earlier version of it, with ten. Through any OpenAI-compatible gateway:</p>
       </div>
     </div>
     <div class="code">
-      <div class="bar"><span>reliability benchmark</span><span>about an hour per model</span></div>
+      <div class="bar"><span>reliability benchmark</span><span>five runs per case</span></div>
       <pre><span class="c"># from a clone of hamc/blastproof</span>
 <span class="k">npm</span> install &amp;&amp; <span class="k">npm</span> run build
 <span class="k">export</span> BLASTPROOF_LLM_PROVIDER=openai
