@@ -126,7 +126,10 @@ runs:
         BLASTPROOF_LLM_MODEL: ${{ inputs.model }}
         BLASTPROOF_LLM_BASE_URL: ${{ inputs.llm-base-url }}
         BLASTPROOF_BASE_URL: ${{ inputs.url }}
-        BLASTPROOF_ENVIRONMENT: ${{ inputs.environment }}
+        # Passed on as a flag below, under a name the CLI does not read: a CLI that
+        # predates it refuses the flag, where it would ignore the variable and test
+        # the wrong application; and a BLASTPROOF_ENVIRONMENT set on the job survives.
+        BLASTPROOF_ACTION_ENVIRONMENT: ${{ inputs.environment }}
       run: |
         junit="${{ inputs.junit }}"
         if [ -z "$junit" ]; then
@@ -156,6 +159,8 @@ runs:
           args=(--base "${{ inputs.base }}")
           [ "${{ inputs.write }}" = "true" ] && args+=(--write)
         fi
+
+        [ -n "$BLASTPROOF_ACTION_ENVIRONMENT" ] && args+=(--environment "$BLASTPROOF_ACTION_ENVIRONMENT")
 
         echo "running: blastproof ${{ inputs.command }} ${args[*]}"
         blastproof "${{ inputs.command }}" "${args[@]}"

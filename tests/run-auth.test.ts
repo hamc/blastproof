@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -132,6 +132,17 @@ describe('runCommand authentication', () => {
     expect(contextOptionsSeen[1]).toMatchObject({ storageState: CAPTURED });
     expect(contextOptionsSeen[2]).toMatchObject({ storageState: CAPTURED });
     expect(out()).toContain('Authenticating...');
+  });
+
+  it('caches the session under the environment the run is in', async () => {
+    await writeProject({ 'a.yaml': AUTHED });
+    await writeFile(
+      path.join(dir, '.blastproof', 'config.yaml'),
+      `${AUTH_CONFIG}  cache: true\nenvironments:\n  staging:\n    base_url: https://staging.example.com\n`,
+    );
+    expect(await runCommand({ cwd: dir, tags: [], environment: 'staging' })).toBe(EXIT_OK);
+    const cached = await readFile(path.join(dir, '.blastproof', '.auth-state.json'), 'utf8');
+    expect(JSON.parse(cached)).toEqual({ ...CAPTURED, environment: 'staging' });
   });
 
   it('gives an auth: false test an empty context', async () => {

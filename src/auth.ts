@@ -108,9 +108,11 @@ export interface AuthenticateOptions {
   /**
    * The environment the run is for, when one was named. A cached session is
    * reused only for the environment it was captured in (design
-   * name-the-environments-a-suite-runs-in, D3).
+   * name-the-environments-a-suite-runs-in, D3). Required for the reason
+   * `timeoutMs` is: left unset at one caller, staging's cookies would be cached
+   * as nobody's and seed a local run.
    */
-  environment?: string;
+  environment: string | undefined;
   baseUrl: string;
   browser: BrowserLike;
   brain: AgentBrain;

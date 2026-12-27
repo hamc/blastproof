@@ -7,7 +7,7 @@
 - A new optional `environments:` map in the config, from a name to `base_url` (required), `allowed_origins` and `auth`. What an environment sets replaces the top-level setting whole; what it leaves out keeps the top-level value.
 - `--environment <name>` on `run`, `plan` and `test`, `BLASTPROOF_ENVIRONMENT`, and an `environment` input on the Action. The flag wins over the variable.
 - A name the file does not define is a usage error that lists the names it does.
-- The run's first line and the dry run print the environment beside the URL.
+- The first line of `run` and `plan`, and their dry runs, print the environment beside the URL.
 - A session cached by `auth.cache` is reused only in the environment it was captured in.
 - With no environment named, nothing changes.
 

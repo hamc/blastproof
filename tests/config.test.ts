@@ -723,3 +723,13 @@ describe('auth.roles (sign-in-as-a-named-role)', () => {
     ).toEqual(['auth.roles.admin.stesp']);
   });
 });
+
+it('says a file cannot choose its own environment', async () => {
+  vi.restoreAllMocks(); // earlier tests in this file leave their spies on
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  await writeConfig('base_url: http://localhost:4173\nenvironment: staging\n');
+  expect((await loadConfig(dir, {})).environment).toBeUndefined();
+  expect(warn.mock.calls.flat().join()).toMatch(/cannot choose its own environment.*--environment/);
+  expect(warn).toHaveBeenCalledTimes(1);
+  warn.mockRestore();
+});
