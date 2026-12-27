@@ -1,4 +1,5 @@
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
+import { newRecord, refuse, reported, type RunRecord } from '../report/json.js';
 import { formatSpendLine } from '../report/score.js';
 import { RunBudget } from '../runner/budget.js';
 import { planCommand } from './plan.js';
@@ -24,6 +25,8 @@ export interface TestOptions extends BudgetFlags {
   minScore?: number;
   junit?: string | boolean;
   html?: string | boolean;
+  /** Write the command's outcome and the tests it ran as JSON; the drafts are not in it. */
+  json?: string | boolean;
   /** Persist generated drafts instead of previewing them. */
   write?: boolean;
   /** Fail when a changed file, committed or not, matches neither routes: nor ignore:. */
@@ -49,6 +52,11 @@ function section(title: string): void {
  * 0 otherwise (design D2).
  */
 export async function testCommand(options: TestOptions): Promise<number> {
+  const record = newRecord(options);
+  return reported(options, record, () => runPipeline(options, record));
+}
+
+async function runPipeline(options: TestOptions, record: RunRecord): Promise<number> {
   // One budget for the whole pipeline (spec run-budget: "every model call made
   // anywhere in the run... or test planning" counts against a single budget).
   // `test` composes `run` then `plan`; resolving a fresh budget inside each phase
@@ -62,7 +70,7 @@ export async function testCommand(options: TestOptions): Promise<number> {
     );
   } catch (error) {
     if (error instanceof ConfigError) {
-      console.error(`error: ${error.message}`);
+      refuse(record, error.message);
       return EXIT_USAGE;
     }
     throw error;
@@ -80,11 +88,13 @@ export async function testCommand(options: TestOptions): Promise<number> {
     minScore: options.minScore,
     junit: options.junit,
     html: options.html,
+    json: options.json,
     failOnUnmapped: options.failOnUnmapped,
     failOnAuthoring: options.failOnAuthoring,
     replay: options.replay,
     budget,
-  });
+  }, record);
+  record.spend = budget.spend();
   if (runCode === EXIT_USAGE) return EXIT_USAGE;
 
   section('Draft: affected routes no test covers');
@@ -95,7 +105,10 @@ export async function testCommand(options: TestOptions): Promise<number> {
     environment: options.environment,
     write: options.write,
     budget,
+    json: options.json,
+    record,
   });
+  record.spend = budget.spend();
   if (planCode === EXIT_USAGE) return EXIT_USAGE;
 
   // The one allowance both phases shared, reported once by the command that
