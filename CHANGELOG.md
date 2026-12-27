@@ -5,6 +5,26 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **Impact follows the imports** ([#1](https://github.com/hamc/blastproof/issues/1)). A changed
+  file no `routes:` glob matches now also selects the tests of the pages that import it, directly or
+  through other files, and the impact report shows the path: `src/lib/money.ts`, imported by
+  `src/cart/total.ts`: `/cart`. A shared module nobody mapped used to select nothing. It reads
+  JavaScript, TypeScript, Vue, Svelte, Astro and stylesheets, through `tsconfig.json` paths,
+  workspace packages and `package.json` `imports`, with no model call and no new dependency.
+  `--impacted` can select more tests than before, never fewer, and `--fail-on-unmapped` is as strict
+  as it was: it still blocks on such a file, and now names the routes to map it to.
+- **A mapping that leaves a page out is named.** When a changed file is mapped to `/cart` and also
+  imported from a page mapped to `/orders`, the impact report says so. The mapping still decides
+  what runs.
+
+### Fixed
+
+- **A changed file with an accent in its name matches its glob.** Git quoted the name, so
+  `src/café.ts` matched nothing and was always unclassified.
+- **A control character in a warning no longer makes the JUnit file invalid.**
+
 ## [0.41.0] — 2026-12-27
 
 Minor. A suite can name the environments it runs in and the users it runs as, so one suite covers a

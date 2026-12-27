@@ -39,7 +39,7 @@ export async function getChangedFiles(
   cwd: string = process.cwd(),
 ): Promise<string[]> {
   try {
-    const summary = await simpleGit(cwd).diffSummary(['--name-only', `${baseRef}...HEAD`]);
+    const summary = await simpleGit({ baseDir: cwd, config: ['core.quotepath=off'] }).diffSummary(['--name-only', `${baseRef}...HEAD`]);
     return summary.files.map((file) => file.file).sort();
   } catch (error) {
     throw toDiffError(error, baseRef);

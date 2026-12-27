@@ -2,7 +2,7 @@ import path from 'node:path';
 import { authenticate, AuthError, contextOptions, recipeOf, seedContext, type AuthSession, type BrowserLike } from '../auth.js';
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
 import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../diff.js';
-import { mapImpact } from '../impact.js';
+import { importsFor, mapImpact } from '../impact.js';
 import { printUncommitted } from '../report/uncommitted.js';
 import { createBrain, createPlanner } from '../llm/brain.js';
 import { createModel, LlmHeaderError, MissingApiKeyError } from '../llm/provider.js';
@@ -117,17 +117,19 @@ async function resolveTargets(
 
   const base = options.base ?? 'main';
   const changedFiles = await getChangedFiles(base, options.cwd);
-  const impact = mapImpact(changedFiles, config.routes ?? {}, config.ignore ?? []);
+  const uncommitted = uncommittedPaths(await getUncommittedFiles(options.cwd));
+  const graph = await importsFor([...changedFiles, ...uncommitted], config, options.cwd);
+  const impact = mapImpact(changedFiles, config.routes ?? {}, config.ignore ?? [], graph);
 
   // Same terms as `run` (design D2). Reached only on the diff-driven path: with
   // explicit --route there is no diff, so there is nothing it could have missed.
-  printUncommitted(uncommittedPaths(await getUncommittedFiles(options.cwd)), changedFiles, config, base);
+  printUncommitted(uncommitted, changedFiles, config, base, undefined, graph);
 
   // Re-run the glob match per route so each generation prompt sees only the files
   // that made *that* route impacted (design D3), not the whole changed set.
   const filesForRoute = (route: string): string[] =>
     changedFiles.filter((file) =>
-      mapImpact([file], config.routes ?? {}, config.ignore ?? []).affectedRoutes.includes(route),
+      mapImpact([file], config.routes ?? {}, config.ignore ?? [], graph).affectedRoutes.includes(route),
     );
 
   const work: RouteWork[] = [];

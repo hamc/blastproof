@@ -34,6 +34,7 @@ browser:
 # Read each line as "if this file changed, these pages are at risk" — the key is the
 # file glob, the value is the routes. Not the other way round: a test file's own
 # \`routes:\` is a list of routes, and this one is a map keyed by source path.
+# A file no glob matches also selects the tests of the pages that import it.
 routes:
   "src/auth/**": ["/login"]
   "src/cart/**": ["/cart", "/checkout"]

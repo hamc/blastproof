@@ -45,7 +45,7 @@ describe('mapImpact', () => {
 
   it('returns empty results for no changed files', () => {
     const result = mapImpact([], { 'src/**': ['/x'] });
-    expect(result).toEqual({ affectedRoutes: [], unmappedFiles: [], ignoredFiles: [] });
+    expect(result).toEqual({ affectedRoutes: [], unmappedFiles: [], ignoredFiles: [], importedFrom: [] });
   });
 });
 

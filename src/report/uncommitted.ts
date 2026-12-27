@@ -1,5 +1,6 @@
 import type { BlastproofConfig } from '../config.js';
 import { mapImpact } from '../impact.js';
+import type { ImportGraph } from '../imports.js';
 import { emitWarning, type RunWarning } from './warnings.js';
 
 /**
@@ -40,8 +41,9 @@ export function printUncommitted(
   config: Pick<BlastproofConfig, 'routes' | 'ignore'>,
   baseRef: string,
   into?: RunWarning[],
+  graph?: ImportGraph,
 ): void {
-  emitWarning(uncommittedWarning(uncommitted, changedFiles, config, baseRef), into);
+  emitWarning(uncommittedWarning(uncommitted, changedFiles, config, baseRef, graph), into);
 }
 
 /** The warning `printUncommitted` prints, or none when nothing was left out. */
@@ -50,8 +52,9 @@ export function uncommittedWarning(
   changedFiles: string[],
   config: Pick<BlastproofConfig, 'routes' | 'ignore'>,
   baseRef: string,
+  graph?: ImportGraph,
 ): RunWarning | undefined {
-  const findings = classifyUncommitted(uncommitted, changedFiles, config);
+  const findings = classifyUncommitted(uncommitted, changedFiles, config, graph);
   if (findings.length === 0) return undefined;
 
   return {
@@ -60,7 +63,7 @@ export function uncommittedWarning(
     lines: [
       ...findings.map(({ file, impact }) =>
         impact.affectedRoutes.length > 0
-          ? `  ${file} -> ${impact.affectedRoutes.join(', ')}`
+          ? `  ${file} -> ${impact.affectedRoutes.join(', ')}${impact.unmappedFiles.length > 0 ? '  (by import; matched by no routes: or ignore: glob)' : ''}`
           : `  ${file}  (matched by no routes: or ignore: glob)`,
       ),
       'Nothing above was considered. Commit or stash them to include them.',
@@ -90,12 +93,13 @@ function classifyUncommitted(
   uncommitted: string[],
   changedFiles: string[],
   config: Pick<BlastproofConfig, 'routes' | 'ignore'>,
+  graph?: ImportGraph,
 ): { file: string; impact: ReturnType<typeof mapImpact> }[] {
   const inDiff = new Set(changedFiles.map((file) => file.replace(/\\/g, '/')));
   const routes = config.routes ?? {};
   const ignore = config.ignore ?? [];
   return uncommitted
     .filter((file) => !inDiff.has(file))
-    .map((file) => ({ file, impact: mapImpact([file], routes, ignore) }))
+    .map((file) => ({ file, impact: mapImpact([file], routes, ignore, graph) }))
     .filter(({ impact }) => impact.ignoredFiles.length === 0);
 }

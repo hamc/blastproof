@@ -15,7 +15,7 @@ import {
 } from '../auth.js';
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
 import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../diff.js';
-import { mapImpact, type ImpactResult } from '../impact.js';
+import { describeImporters, importsFor, mapImpact, type ImpactResult, type ImportedFile } from '../impact.js';
 import { createBrain } from '../llm/brain.js';
 import { createModel, LlmHeaderError, MissingApiKeyError, timeoutSeconds } from '../llm/provider.js';
 import {
@@ -443,6 +443,11 @@ function count(n: number, singular: string, plural: string): string {
 /** How many ignored files the report names before saying how many more (design one-word-per-gap, D3). */
 const IGNORED_NAMED = 3;
 
+/** One line for each way a file's importers lead to a route. */
+function printImporters(through: ImportedFile['through']): void {
+  for (const { path: chain, routes } of through) console.log(`        ${describeImporters(chain)}: ${routes.join(', ')}`);
+}
+
 /**
  * Prints the --impacted report (design one-word-per-gap). One line first says
  * what is not covered, then each subject once, in the order the pipeline works
@@ -473,6 +478,14 @@ function printImpactReport(
   console.log(`\nChanged files: ${changedCount}`);
   const reaching = changedCount - impact.ignoredFiles.length - impact.unmappedFiles.length;
   if (reaching > 0) console.log(`  ${reaching} reach a route`);
+  const imported = new Map(impact.importedFrom.map((entry) => [entry.file, entry]));
+  for (const { file, declared, through } of impact.importedFrom) {
+    if (!declared) continue;
+    // The mapping decides (design follow-the-imports-to-the-routes, D4); this
+    // is where the code disagrees with it.
+    console.log(`      ${file} is mapped to ${declared.join(', ') || 'no route'}, and also, not selected for it:`);
+    printImporters(through);
+  }
   if (impact.ignoredFiles.length > 0) {
     const named = impact.ignoredFiles.slice(0, IGNORED_NAMED).join(', ');
     const more = impact.ignoredFiles.length - IGNORED_NAMED;
@@ -480,7 +493,10 @@ function printImpactReport(
   }
   if (impact.unmappedFiles.length > 0) {
     console.log(`  ${impact.unmappedFiles.length} unclassified, matched by no routes: or ignore: glob:`);
-    for (const file of impact.unmappedFiles) console.log(`      ${file}`);
+    for (const file of impact.unmappedFiles) {
+      console.log(`      ${file}`);
+      printImporters(imported.get(file)?.through ?? []);
+    }
   }
 
   // "Selected" on purpose (design D2): with --tag or --priority a route can
@@ -626,6 +642,8 @@ interface Unclassified {
   diff: string[];
   uncommitted: string[];
   unreadable?: string;
+  /** The routes the imports of a file in `diff` lead to, as a start for its mapping. */
+  reaches?: ReadonlyMap<string, string[]>;
 }
 
 /**
@@ -649,7 +667,10 @@ function reportUnclassified(options: RunOptions, unclassified: Unclassified | un
     `error: ${diff.length + uncommitted.length} changed file(s) match no routes: or ignore: glob, ` +
       'so their blast radius is unknown:',
   );
-  for (const file of diff) console.error(`  ${file}`);
+  for (const file of diff) {
+    const routes = unclassified.reaches?.get(file);
+    console.error(`  ${file}${routes ? `  (imported from ${routes.join(', ')})` : ''}`);
+  }
   for (const file of uncommitted) console.error(`  ${file}  (uncommitted)`);
   console.error(
     'Map them in routes: if they can affect a page, or list them in ignore: if they cannot.',
@@ -835,19 +856,21 @@ export async function runCommand(options: RunOptions): Promise<number> {
       }
       throw error;
     }
-    impact = mapImpact(changedFiles, config.routes ?? {}, config.ignore ?? []);
+    const uncommitted = await getUncommittedFiles(options.cwd);
+    const graph = await importsFor([...changedFiles, ...uncommittedPaths(uncommitted)], config, options.cwd);
+    impact = mapImpact(changedFiles, config.routes ?? {}, config.ignore ?? [], graph);
     changedCount = changedFiles.length;
 
     // The diff says what it excluded (design D2), here rather than at the one
     // call site the drift warning uses: that rule is about a single command's
     // branches, and `plan` computes its own diff independently. Both sites call
     // this so "no affected routes" can never be read as "nothing was looked at".
-    const uncommitted = await getUncommittedFiles(options.cwd);
-    printUncommitted(uncommittedPaths(uncommitted), changedFiles, config, base, warnings);
+    printUncommitted(uncommittedPaths(uncommitted), changedFiles, config, base, warnings, graph);
     // The gate counts what the warning calls unclassified, from the same
     // classification (fail-on-unmapped-sees-the-working-tree D1).
     unclassified = {
       diff: impact.unmappedFiles,
+      reaches: new Map(impact.importedFrom.map(({ file, through }) => [file, through.flatMap(({ routes }) => routes).sort()])),
       uncommitted: unclassifiedUncommitted(uncommittedPaths(uncommitted), changedFiles, config),
       ...(Array.isArray(uncommitted) ? {} : { unreadable: uncommitted.unreadable }),
     };
