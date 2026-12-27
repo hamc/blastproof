@@ -185,10 +185,14 @@ export function authStrategies(value: Partial<z.infer<typeof authRecipeFields>>)
   return present;
 }
 
-/** Exactly one strategy; `optional` when named roles make the default session unnecessary. */
-function checkStrategies(value: z.infer<typeof authRecipeFields>, ctx: z.RefinementCtx, optional = false): void {
+/**
+ * Exactly one strategy. None is accepted only where named roles stand alone, so
+ * not beside a `verify` or a `cache`: those say a default session was meant, and
+ * without its strategy every test that names no role would run signed out.
+ */
+function checkStrategies(value: z.infer<typeof authRecipeFields>, ctx: z.RefinementCtx, hasRoles = false): void {
   const present = authStrategies(value);
-  if (present.length === 0 && !optional) {
+  if (present.length === 0 && !(hasRoles && value.verify === undefined && !value.cache)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       message:
@@ -205,6 +209,16 @@ function checkStrategies(value: z.infer<typeof authRecipeFields>, ctx: z.Refinem
 }
 
 const authRecipeSchema = authRecipeFields.superRefine((value, ctx) => checkStrategies(value, ctx));
+
+/** Where a `verify` is written beside a strategy that opens no page to judge it on. */
+function unjudgedVerifies(auth: AuthConfig | undefined): string[] {
+  if (!auth) return [];
+  const recipes: [string, AuthRecipe][] = [
+    ['auth', auth],
+    ...Object.entries(auth.roles ?? {}).map(([name, recipe]): [string, AuthRecipe] => [`auth.roles.${name}`, recipe]),
+  ];
+  return recipes.filter(([, recipe]) => recipe.verify !== undefined && !recipe.steps).map(([at]) => at);
+}
 
 /**
  * Authentication. The recipe at the top is the default session, chosen by which
@@ -631,6 +645,13 @@ export async function loadConfig(
     console.warn(
       `warning: unknown config key '${key}' in ${source} — this version of blastproof does not ` +
         'recognise it, so it has no effect.',
+    );
+  }
+
+  for (const at of unjudgedVerifies(result.data.auth)) {
+    console.warn(
+      `warning: ${at}.verify in ${source} is not checked: only a login journey (steps) is verified, so a ` +
+        'session that has expired, or is another user\'s, will not be noticed.',
     );
   }
 

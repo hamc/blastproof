@@ -40,8 +40,10 @@ export function recipeOf(auth: AuthConfig | undefined, role: Role): AuthRecipe |
 }
 
 /** Every recipe configured, the default's and each role's, for the run's mask. */
-export function allRecipes(auth: AuthConfig | undefined): AuthRecipe[] {
-  return auth ? [auth, ...Object.values(auth.roles ?? {})] : [];
+export function allRecipes(auth: AuthConfig | undefined): { role: Role; recipe: AuthRecipe }[] {
+  if (!auth) return [];
+  const named = Object.entries(auth.roles ?? {}).map(([role, recipe]) => ({ role, recipe }));
+  return [{ role: undefined, recipe: auth }, ...named];
 }
 
 /**
@@ -55,15 +57,21 @@ export function rolesNeeded(auth: AuthConfig | undefined, tests: { auth: boolean
 }
 
 /** Why a test's `auth:` cannot be satisfied, or `undefined`. Checked when the test loads (D2). */
-export function unknownRole(auth: AuthConfig | undefined, test: { auth: boolean | string }): string | undefined {
+export function unknownRole(
+  auth: AuthConfig | undefined,
+  test: { auth: boolean | string },
+  environment?: string,
+): string | undefined {
   const role = roleOf(test);
   if (role === false || role === undefined || recipeOf(auth, role)) return undefined;
   const names = Object.keys(auth?.roles ?? {});
+  // An environment's `auth` replaces the top-level one, roles included.
+  const where = environment === undefined ? '' : ` in environment ${environment}`;
   return (
     `auth: names the role "${role}", ` +
     (names.length > 0
-      ? `and the config's auth.roles defines: ${names.join(', ')}.`
-      : 'and the config defines no auth.roles.')
+      ? `and the config's auth.roles defines${where}: ${names.join(', ')}.`
+      : `and the config defines no auth.roles${where}.`)
   );
 }
 
@@ -102,8 +110,12 @@ export interface BrowserLike {
 
 export interface AuthenticateOptions {
   auth: AuthRecipe;
-  /** The role this recipe is for; absent for the default session. */
-  role?: string;
+  /**
+   * The role this recipe is for, `undefined` for the default session. Required
+   * for the reason `environment` is: left out at one caller, an admin's session
+   * would be cached as the default one, and every other test would run as admin.
+   */
+  role: Role;
   cwd: string;
   /**
    * The environment the run is for, when one was named. A cached session is

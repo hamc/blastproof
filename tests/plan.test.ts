@@ -590,4 +590,19 @@ steps:
     expect(code).toBe(EXIT_USAGE);
     expect(errOut()).toContain('Cannot read auth.storage_state');
   });
+
+  it('masks every role\'s credentials, needs no role\'s variables, and signs in as none', async () => {
+    const roles = ['auth:', '  roles:', '    admin:', '      headers: { X-A: "{{env.BLASTPROOF_T_SET}}", X-B: "{{env.BLASTPROOF_T_UNSET}}" }'].join('\n');
+    process.env.BLASTPROOF_T_SET = 'admin-pass-1';
+    try {
+      await writeProject({ 'cart.yaml': CART_TEST }, roles);
+      getChangedFilesMock.mockResolvedValue(['src/settings/flags.ts']);
+      expect(await planCommand({ cwd: dir })).toBe(EXIT_OK);
+      expect(out()).not.toContain('Authenticating');
+      const { mask } = generateForRouteMock.mock.calls[0]![1] as { mask: (text: string) => string };
+      expect(mask('saw admin-pass-1')).toBe('saw [redacted BLASTPROOF_T_SET]');
+    } finally {
+      delete process.env.BLASTPROOF_T_SET;
+    }
+  });
 });

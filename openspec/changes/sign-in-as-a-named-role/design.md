@@ -4,7 +4,7 @@
 
 `auth:` as it is written today keeps its meaning. `auth.roles.<name>` is a recipe with the same fields and the same rule of one strategy. Because the whole block is one section, a named environment's `auth` replaces the roles with it, so staging's admin is never the local one.
 
-With only `roles`, a test that names none runs signed out: there is no default session, which is what a config with no `auth` already means. Guessing one of the roles would be choosing who the user is.
+With only `roles`, a test that names none runs signed out: there is no default session, which is what a config with no `auth` already means. Guessing one of the roles would be choosing who the user is. It is also what a mistyped `steps:` leaves behind, and "a member never sees the button" passes for somebody signed out, so a `verify` or a `cache` at the top with no strategy is still refused, and the run says how many selected tests run signed out.
 
 ### D2. A test names its role, and a wrong name fails at load
 
@@ -16,7 +16,7 @@ With only `roles`, a test that names none runs signed out: there is no default s
 
 The roles of the selected tests, each once, in the order the tests name them. Signing in lazily would fail a run halfway for a wrong password, after spending on tests whose score is then discarded; #102's rule, that a login nothing selected needs is not performed, holds per role.
 
-The run's mask registers every role's credentials, selected or not. An admin's page can show a member's email, and the mask is a property of the run.
+The run's mask registers every role's credentials, selected or not. An admin's page can show a member's email, and the mask is a property of the run. A variable that is not set stops the run only when its role is needed. For the others there is no value to leak, and whoever has no admin password can still run the member's tests.
 
 ### D4. The cache stays one file
 
@@ -28,7 +28,7 @@ The dry run's number is a maximum, and it never counted the verification: up to 
 
 ## Risks
 
-- A role whose login succeeds as the wrong user passes tests about what a user must not see. The documentation asks for a `verify` that only that role satisfies.
+- A role whose login succeeds as the wrong user passes tests about what a user must not see. The documentation asks for a `verify` that only that role satisfies. It is judged only after a login journey: the other strategies open no page to judge it on, and never did. A `verify` written beside one now gets a warning, in place of silence. Judging it there would add a login page to strategies that have none, and is left for its own change.
 - A saved replay is not kept per role. If a test changes role, its saved actions are looked up on the new page, and those not found go to the model, as after any change of the page. A check is always judged again.
 
 ## Verification

@@ -713,8 +713,22 @@ describe('auth.roles (sign-in-as-a-named-role)', () => {
 
   it('holds each role to one strategy, and an empty roles map to none', async () => {
     await expect(load('  roles:\n    admin: { verify: signed in }\n')).rejects.toThrow(/auth\.roles\.admin.*one auth strategy/);
+    // A top-level verify or cache means a default session was meant (review of #12).
+    for (const own of ['verify: signed in', 'cache: true']) {
+      await expect(load(`  ${own}\n  roles:\n    admin: { headers: { X-Role: admin } }\n`)).rejects.toThrow(/one auth strategy/);
+    }
     await expect(load('  roles:\n    admin: { steps: [a], storage_state: b }\n')).rejects.toThrow(/found steps and storage_state/);
     await expect(load('  roles: {}\n')).rejects.toThrow(/one auth strategy/);
+  });
+
+  it('warns about a verify beside a strategy that has no page to judge it on', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    warn.mockClear();
+    await load('  steps: [sign in]\n  verify: in\n  roles:\n    admin: { storage_state: a.json, verify: the admin menu is shown }\n');
+    expect(warn.mock.calls.flat().filter((line) => String(line).includes('is not checked'))).toEqual([
+      expect.stringContaining('auth.roles.admin.verify'),
+    ]);
+    warn.mockRestore();
   });
 
   it('names an unknown key inside a role', () => {

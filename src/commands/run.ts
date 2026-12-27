@@ -187,13 +187,24 @@ export function describeRunTarget(config: BlastproofConfig): string {
 /**
  * Registers every credential the config's `auth` names, each role's included,
  * selected or not: a page one role is on can show another's (design
- * sign-in-as-a-named-role, D3).
+ * sign-in-as-a-named-role, D3). A variable that is not set stops the run only
+ * for a role in `needed`: whoever has no admin password can still run the
+ * member's tests.
  */
-export function registerAuth(mask: SecretsMask, config: BlastproofConfig): void {
-  for (const recipe of allRecipes(config.auth)) {
-    for (const step of recipe.steps ?? []) mask.registerFrom(step);
-    for (const value of Object.values(recipe.headers ?? {})) mask.registerFrom(value);
-    for (const cookie of recipe.cookies ?? []) mask.registerFrom(cookie.value);
+export function registerAuth(mask: SecretsMask, config: BlastproofConfig, needed: readonly Role[]): void {
+  const mustSignIn = new Set(needed.map((role) => recipeOf(config.auth, role)));
+  for (const { role, recipe } of allRecipes(config.auth)) {
+    const texts = [
+      ...(recipe.steps ?? []),
+      ...Object.values(recipe.headers ?? {}),
+      ...(recipe.cookies ?? []).map((cookie) => cookie.value),
+    ];
+    try {
+      for (const text of texts) mustSignIn.has(recipe) ? mask.registerFrom(text) : mask.registerSetFrom(text);
+    } catch (error) {
+      if (!(error instanceof MissingEnvError) || role === undefined) throw error;
+      throw new MissingEnvError(error.variable, `role "${role}": `);
+    }
   }
 }
 
@@ -202,9 +213,9 @@ export function registerAuth(mask: SecretsMask, config: BlastproofConfig): void 
  * placeholder any test references. A secret is dangerous for as long as it lives
  * in the session, not for the duration of the test that happened to declare it.
  */
-function buildRunMask(config: BlastproofConfig, tests: TestFile[]): SecretsMask {
+function buildRunMask(config: BlastproofConfig, tests: TestFile[], needed: readonly Role[]): SecretsMask {
   const mask = new SecretsMask();
-  registerAuth(mask, config);
+  registerAuth(mask, config, needed);
   for (const test of tests) {
     for (const step of [...(test.setup ?? []), ...test.steps]) mask.registerFrom(step);
   }
@@ -856,7 +867,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
   for (const file of files) {
     try {
       const test = await parseTestFile(file, options.cwd);
-      const refused = unknownRole(config.auth, test);
+      const refused = unknownRole(config.auth, test, config.environment);
       if (refused) throw new TestFileError(`Invalid test file ${file}:\n  - ${refused}`);
       parsed.push(test);
     } catch (error) {
@@ -923,6 +934,16 @@ export async function runCommand(options: RunOptions): Promise<number> {
     printImpactReport(impact, selection, changedCount, base, options.cwd);
   }
 
+  // Legitimate with roles alone, and what a mistyped `steps:` looks like too: a
+  // check that something is not shown passes for nobody signed in (design
+  // sign-in-as-a-named-role, D1).
+  const signedOut = selected.filter((test) => test.auth === true).length;
+  if (config.auth && !recipeOf(config.auth, undefined) && signedOut > 0) {
+    console.log(
+      `${signedOut} selected test(s) name no role and run signed out: auth: defines roles and no default session.`,
+    );
+  }
+
   if (options.dryRun) {
     printDryRun(selected, config, options.cwd);
     // A dry run is a pre-flight; reporting a clean plan while a file in the suite
@@ -987,7 +1008,8 @@ export async function runCommand(options: RunOptions): Promise<number> {
     );
   }
 
-  const runMask = buildRunMask(config, parsed);
+  const needed = rolesNeeded(config.auth, selected);
+  const runMask = buildRunMask(config, parsed, needed);
 
   // Unconfigured (the common case) never binds: every limit inside is undefined,
   // so check() never throws and this is a no-op wrapper (design: inert by default).
@@ -1031,7 +1053,7 @@ export async function runCommand(options: RunOptions): Promise<number> {
     // Once per role some selected test names (design sign-in-as-a-named-role, D3),
     // one after the other, before any test: a role that cannot sign in stops the
     // run the same way, whichever tests would have used it.
-    for (const role of rolesNeeded(config.auth, selected)) {
+    for (const role of needed) {
       try {
         console.log(role === undefined ? 'Authenticating...' : `Authenticating as ${role}...`);
         const session = await authenticate({

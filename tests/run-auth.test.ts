@@ -438,4 +438,87 @@ auth:
     // Two one-step lists at 21, plus verify judged twice, 3 attempts each.
     expect(out()).toContain('up to 48 model call(s) for this selection, including the login journey');
   });
+
+  it('charges verify for the calls a first judge adds', async () => {
+    const ceiling = async (config: string): Promise<number> => {
+      logs.length = 0;
+      await write({ 'a.yaml': as('support') }, config);
+      expect(await runCommand({ cwd: dir, tags: [], dryRun: true })).toBe(EXIT_OK);
+      return Number(/up to (\d+) model/.exec(out())![1]);
+    };
+    const judged = `${ROLES_CONFIG}first_judge:\n  model: a/decision-model\n`;
+    const verify = '      verify: the support desk is shown\n';
+    // Judged twice, 3 attempts each, and two calls an attempt.
+    expect((await ceiling(judged)) - (await ceiling(judged.replace(verify, '')))).toBe(12);
+  });
+
+  const CACHED = ROLES_CONFIG.replace('steps: [sign in as a shopper]', 'steps: [sign in as a shopper]\n  cache: true').replace(
+    'headers: { X-Role: admin }',
+    'steps: [sign in as admin]\n      cache: true',
+  );
+
+  it('never reuses one role\'s cached session for another, nor for the default one', async () => {
+    await write({ 'a.yaml': as('admin') }, CACHED);
+    expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
+    const cached = JSON.parse(await readFile(path.join(dir, '.blastproof', '.auth-state.json'), 'utf8'));
+    expect(cached.cookies ?? []).toEqual([]);
+    expect(cached.roles.admin).toMatchObject(CAPTURED);
+
+    executeTestMock.mockClear();
+    await write({ 'a.yaml': as('admin'), 'b.yaml': AUTHED }, CACHED);
+    expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
+    // The admin's is reused; the shopper's was never captured, so it signs in.
+    expect(logins()).toEqual(['sign in as a shopper']);
+  });
+
+  it('attempts no further sign-in once one was stopped by the budget', async () => {
+    await write({ 'a.yaml': AUTHED, 'b.yaml': as('support') });
+    executeTestMock.mockRejectedValue(new BudgetExhaustedError('calls', 5, 5));
+    expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_FAILED);
+    expect(logins()).toEqual(['sign in as a shopper']);
+    expect(out()).toContain('Run incomplete');
+  });
+
+  it('shows the role in the HTML report', async () => {
+    await write({ 'a.yaml': as('admin') });
+    await runCommand({ cwd: dir, tags: [], html: 'report.html' });
+    expect(await readFile(path.join(dir, 'report.html'), 'utf8')).toContain(' · as admin');
+  });
+
+  describe('credentials', () => {
+    const SECRETS = ROLES_CONFIG.replace('X-Role: admin', 'X-Role: "{{env.BLASTPROOF_T_ADMIN}}"').replace(
+      '[sign in as support]',
+      '["type {{env.BLASTPROOF_T_SUPPORT}}"]',
+    );
+    afterEach(() => {
+      delete process.env.BLASTPROOF_T_ADMIN;
+      delete process.env.BLASTPROOF_T_SUPPORT;
+    });
+
+    it('masks a role\'s even when nothing selected uses the role', async () => {
+      process.env.BLASTPROOF_T_SUPPORT = 'desk-pass-1';
+      await write({ 'a.yaml': AUTHED }, SECRETS);
+      expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
+      const { mask } = executeTestMock.mock.calls.at(-1)![2] as { mask: (text: string) => string };
+      expect(mask('saw desk-pass-1')).toBe('saw [redacted BLASTPROOF_T_SUPPORT]');
+    });
+
+    it('needs a role\'s variables only when the role is needed, and then names it', async () => {
+      await write({ 'a.yaml': AUTHED }, SECRETS);
+      expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
+      await write({ 'a.yaml': as('admin') }, SECRETS);
+      await expect(runCommand({ cwd: dir, tags: [] })).rejects.toThrow(/^role "admin": Environment variable BLASTPROOF_T_ADMIN/);
+    });
+  });
+
+  it('says how many tests run signed out because there is no default session', async () => {
+    const rolesOnly = ROLES_CONFIG.replace('  steps: [sign in as a shopper]\n', '');
+    await write({ 'a.yaml': AUTHED, 'b.yaml': PUBLIC, 'c.yaml': as('admin') }, rolesOnly);
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true })).toBe(EXIT_OK);
+    expect(out()).toContain('1 selected test(s) name no role and run signed out');
+    logs.length = 0;
+    await write({ 'a.yaml': PUBLIC }, rolesOnly);
+    expect(await runCommand({ cwd: dir, tags: ['none'], dryRun: true })).toBe(EXIT_OK);
+    expect(out()).not.toContain('signed out');
+  });
 });

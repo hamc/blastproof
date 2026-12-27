@@ -2,7 +2,8 @@
 
 Most journeys worth testing are behind a sign-in. Declare a recipe once in
 `.blastproof/config.yaml`; blastproof signs in **one time per run** and reuses
-that session for every test and for `plan`.
+that session for every test and for `plan`. A suite that compares users
+[names each one](#testing-as-different-users), and signs in once for each.
 
 It signs in only when the run can use the session. If every test in the
 selection declares `auth: false`, no login is performed, no session is
@@ -39,7 +40,9 @@ shape that erases its own evidence.
 
 ### `verify` is worth the extra model call
 
-It is optional and strongly recommended.
+It is optional and strongly recommended. It is judged after a login journey only:
+the other two strategies open no page to judge it on, so a `verify` beside one
+gets a warning and is not checked.
 
 Without it, a wrong password surfaces as *every test failing on a login wall* —
 N failures, none of which names the cause. You spend a full run and a full
@@ -202,22 +205,28 @@ steps:
 ```
 
 - Each role is a recipe of its own, with one of the three strategies and its own
-  `verify` and `cache`. Nothing is inherited from the default one.
+  `cache`, and `verify` if it signs in with `steps`. Nothing is inherited from the default one.
 - A run signs in once for each role its selected tests name, before the first
-  test. A role nobody selected is never signed in as. One that cannot sign in
+  test. A role nobody selected is never signed in as, and its variables need not
+  be set. One that cannot sign in
   stops the run with exit 2, naming the role.
 - A test naming a role the config does not define fails when it loads. It is
   never run as somebody else.
-- `roles:` may stand alone. A test that names no role then runs signed out.
+- `roles:` may stand alone. A test that names no role then runs signed out, and
+  the run says how many do.
+- A [named environment](./configuration.md) with an `auth` of its own replaces the
+  whole block, roles included, so it must define every role the suite names.
 - `plan` drafts with the default session.
 - A test runs as one user from start to finish. A journey that needs two at once
   cannot be written.
 
-A `verify` that names something only that role sees is worth more here than
-anywhere: without it, an admin login that lands on a member's session is found
+In a login journey, a `verify` that names something only that role sees is worth
+more here than anywhere: without it, an admin login that lands on a member's session is found
 only by the tests that happen to look.
 
-If a role uses `storage_state`, keep its file out of git too. `init` ignores
+If a role uses `storage_state`, nothing checks whose session the file holds or
+whether it has expired, so give the role a test that asserts what only it sees.
+Keep its file out of git too. `init` ignores
 `.blastproof/auth.json` and `.blastproof/auth-*.json`; a project scaffolded before
 0.41.0 ignores only the first.
 

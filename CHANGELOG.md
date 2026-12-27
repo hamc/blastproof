@@ -22,6 +22,10 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ### Fixed
 
+- **A `verify` that nothing checks says so.** Only a login journey is verified. A `verify` beside
+  `storage_state`, `headers` or `cookies` was ignored in silence, and now prints a warning.
+- **A login no selected test needs no longer needs its variables set.** An unset variable in the
+  `auth` recipe stopped a run whose tests all declare `auth: false`.
 - **The dry run's worst case counts `auth.verify`.** The number is a maximum, and a login with a
   `verify` could spend calls it did not include.
 

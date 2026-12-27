@@ -228,7 +228,9 @@ export async function planCommand(options: PlanOptions): Promise<number> {
 
   // Same scope as `run`: the auth credential plus every placeholder in the suite.
   const mask = new SecretsMask();
-  registerAuth(mask, config);
+  // The default session: a route has no role to say which other it needs.
+  const recipe = recipeOf(config.auth, undefined);
+  registerAuth(mask, config, recipe ? [undefined] : []);
   for (const test of suite) {
     for (const step of [...(test.setup ?? []), ...test.steps]) mask.registerFrom(step);
   }
@@ -257,13 +259,12 @@ export async function planCommand(options: PlanOptions): Promise<number> {
     // The planner authenticates too (design D8): without a session it would snapshot
     // the login wall and draft a test for that instead of for the actual feature.
     let session: AuthSession | undefined;
-    // The default session: a route has no role to say which other it needs.
-    const recipe = recipeOf(config.auth, undefined);
     if (recipe) {
       try {
         console.log('Authenticating...');
         session = await authenticate({
           auth: recipe,
+          role: undefined,
           cwd: options.cwd,
           environment: config.environment,
           baseUrl: config.base_url,
