@@ -35,4 +35,9 @@ The dry run's number is a maximum, and it never counted the verification: up to 
 
 The demo app gains an admin account, which sees a refund button on `/orders`, and two tests: the admin is offered it, a shopper is not. The mutant `refund-for-everyone` shows it to everyone. Results, through an OpenAI-compatible gateway:
 
-RESULTS
+| | Luna | Haiku 5.5 |
+| --- | --- | --- |
+| the suite, 16 tests, 3 samples | false FAIL 0/48 | false FAIL 0/48 |
+| `refund-for-everyone`, 3 samples | caught 3/3 | caught 3/3 |
+
+No run was incomplete.

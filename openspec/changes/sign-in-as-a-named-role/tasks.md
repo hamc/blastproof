@@ -8,7 +8,7 @@
 ## 2. Dogfood
 
 - [x] 2.1 The demo app's admin, two tests and the mutant
-- [ ] 2.2 Both tests and the mutant on both models; the suite on both
+- [x] 2.2 Both tests and the mutant on both models; the suite on both
 
 ## 3. Documentation
 
