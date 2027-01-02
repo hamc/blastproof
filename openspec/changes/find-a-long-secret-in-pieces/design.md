@@ -21,7 +21,7 @@ A single pattern goes back and tries another way when what follows does not matc
 
 ## D3: What is left
 
-A value of some thousands of characters that is `%` and then only `25` repeated has no place for a cut. The mask then raises an error naming the variable. The engine's own message is dropped, not wrapped: it is the value.
+Some values hold thousands of characters in a row with no place for a cut: `%` followed only by `25` repeated, `%` alone repeated, or one run of whitespace. None is a likely secret, and none was masked before. The mask then raises an error naming the variable. The engine's own message is dropped, not wrapped: it is the value.
 
 ## Verification
 

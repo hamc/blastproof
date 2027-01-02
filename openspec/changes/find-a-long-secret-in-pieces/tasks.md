@@ -5,4 +5,4 @@
 - [x] 1.3 Tests, and a comparison with the released mask on random values
 - [x] 1.4 `AGENTS.md`, the CHANGELOG
 - [x] 1.5 `npm run build`, `npm run typecheck`, `npm test` pass
-- [ ] 1.6 Archive in the same pull request, as its own commit
+- [x] 1.6 Archive in the same pull request, as its own commit

@@ -4,7 +4,7 @@ The mask builds one regular expression for the whole of each registered value. F
 
 ## What Changes
 
-- A long value is looked for in pieces, one after another, so its length no longer matters.
+- A long value is looked for in pieces, one after another, so its length alone no longer matters.
 - If a value still cannot be looked for, the error names its variable and never the value.
 
 ## Capabilities

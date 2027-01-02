@@ -1,7 +1,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Secrets never reach the model
-Steps SHALL retain their `{{env.*}}` placeholders when passed to the model, and the referenced values SHALL be substituted only when the action is performed. Every value referenced anywhere in the run — by any test and by the authentication recipe — SHALL be masked from every prompt sent by any command, including the planner's, and SHALL be masked however the browser encodes its characters in an address, in every form the accessibility snapshot escapes it to, and literally. A value's length SHALL NOT decide whether it is masked, and no error SHALL print one.
+Steps SHALL retain their `{{env.*}}` placeholders when passed to the model, and the referenced values SHALL be substituted only when the action is performed. Every value referenced anywhere in the run — by any test and by the authentication recipe — SHALL be masked from every prompt sent by any command, including the planner's, and SHALL be masked however the browser encodes its characters in an address, in every form the accessibility snapshot escapes it to, and literally. A long value SHALL be masked as a short one is, save where thousands of characters in a row leave no place to divide it, and no error SHALL print a value.
 
 #### Scenario: Placeholder is what the model sees
 - **WHEN** a step reads `fill the password field with {{env.TEST_PASSWORD}}`

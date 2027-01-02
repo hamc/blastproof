@@ -369,6 +369,10 @@ describe('a long secret (find-a-long-secret-in-pieces)', () => {
     expect(masked(value, value.toUpperCase().replaceAll(' ', '\n  '))).toEqual({ text: '[redacted BIG]', near: ['BIG'] });
   });
 
+  it('reports a value whose last space the page ran longer', () => {
+    expect(masked('x ', 'x  y')).toEqual({ text: '[redacted BIG]y', near: ['BIG'] });
+  });
+
   it('is not found where only its beginning is, and is found just after that', () => {
     const value = `${'ab'.repeat(400)}c`;
     expect(masked(value, 'ab'.repeat(500)).text).toBe('ab'.repeat(500));
