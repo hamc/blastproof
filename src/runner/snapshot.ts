@@ -263,6 +263,12 @@ export interface SnapshotElement {
   name?: string;
   /** Inline text after the colon (`- generic [ref=e4]: Promo code`), unquoted. */
   text?: string;
+  /**
+   * The text a user reads on a named element whose name says something else
+   * (`- button "Login" [ref=e2]: exit_to_app Log in` shows `Log in`), when the
+   * element holds nothing but text (design name-an-element-by-its-visible-text, D1).
+   */
+  visible?: string;
 }
 
 /** Undoes YAML double-quote escaping, the form a name containing `"` is printed in. */
@@ -296,6 +302,31 @@ function lineRef(raw: string): string | undefined {
   return match ? /\[ref=([A-Za-z0-9_-]+)\]/.exec(match[3] ?? '')?.[1] : undefined;
 }
 
+/** An icon font's name for its glyph (`exit_to_app`), printed as text and read by nobody. */
+const ICON_WORD = /^[a-z0-9]+(?:_[a-z0-9]+)+$/;
+
+/** What holds only text: a wrapper, the text itself, or a picture. */
+const TEXT_ROLES: ReadonlySet<string> = new Set(['generic', 'text', 'img']);
+
+/**
+ * The text shown inside the element on line `at`, icon words left out. Nothing
+ * when it holds another element with a role of its own, whose text would be
+ * that element's, or a line that cannot be read.
+ */
+function visibleText(lines: readonly string[], at: number, inline: string | undefined): string | undefined {
+  const texts = inline === undefined ? [] : [inline];
+  const indent = indentOf(lines[at]!);
+  for (let i = at + 1; i < lines.length && indentOf(lines[i]!) > indent; i++) {
+    // `- /url: …` is about the element, not in it.
+    if (/^\s*- \//.test(lines[i]!)) continue;
+    const child = parseElementLine(lines[i]!);
+    if (!child || !TEXT_ROLES.has(child[1]!)) return undefined;
+    if (child[4] !== undefined) texts.push(unquote(child[4]));
+  }
+  const words = texts.join(' ').split(/\s+/).filter((word) => word !== '' && !ICON_WORD.test(word));
+  return words.length === 0 ? undefined : words.join(' ');
+}
+
 /**
  * Each ref in a snapshot, with the role and name its line shows (design
  * act-on-the-element-the-model-read, D2). Read from the snapshot text the model
@@ -304,14 +335,20 @@ function lineRef(raw: string): string | undefined {
  */
 export function indexRefs(snapshot: string): Map<string, SnapshotElement> {
   const index = new Map<string, SnapshotElement>();
-  for (const raw of snapshot.split('\n')) {
-    const match = parseElementLine(raw);
+  const lines = snapshot.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const match = parseElementLine(lines[i]!);
     if (!match) continue;
     const ref = /\[ref=([A-Za-z0-9_-]+)\]/.exec(match[3] ?? '')?.[1];
     if (!ref) continue;
     const element: SnapshotElement = { role: match[1]! };
     if (match[2] !== undefined) element.name = unquote(match[2]);
     if (match[4] !== undefined && match[4].trim() !== '') element.text = unquote(match[4]);
+    // A field's text is the value in it, never what it is called.
+    if (element.name !== undefined && !FIELD_ROLES.has(element.role)) {
+      const visible = visibleText(lines, i, element.text);
+      if (visible !== undefined) element.visible = visible;
+    }
     index.set(ref, element);
   }
   return index;
@@ -335,7 +372,6 @@ export interface SnapshotField {
  */
 export function snapshotFields(snapshot: string): SnapshotField[] {
   const lines = snapshot.split('\n');
-  const indentOf = (line: string): number => line.length - line.trimStart().length;
   const fields: SnapshotField[] = [];
   for (let i = 0; i < lines.length; i++) {
     const match = parseElementLine(lines[i]!);

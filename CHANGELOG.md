@@ -5,6 +5,14 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Fixed
+
+- **An element can be named by the text on it**
+  ([#258](https://github.com/hamc/blastproof/issues/258)). A button whose accessible name is "Login"
+  and whose text is "Log in" could be refused when the model picked it correctly and called it "Log in",
+  until the step failed. The text is now accepted, unless another element of the same kind goes by it.
+  When a name matches neither, the refusal says which one to use.
+
 ## [0.44.1] — 2027-01-02
 
 Patch. A secret of some 6 KB or more could be printed by an error. Update if you use one. Nothing
