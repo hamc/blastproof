@@ -761,16 +761,21 @@ function authoringWarning(result: AuthoringResult, cwd: string): RunWarning | un
 /**
  * The warning for text a YAML comment cut short (design
  * say-when-a-comment-cuts-a-step, D2): the sentence is shown as it was read,
- * since the missing half is what its author cannot see in the file.
+ * since the missing half is what its author cannot see in the file. Masked as
+ * the run prints a step, since one here can hold a value it writes out.
  */
-function cutTextWarning(tests: TestFile[], cwd: string): RunWarning | undefined {
+function cutTextWarning(tests: TestFile[], config: BlastproofConfig, cwd: string): RunWarning | undefined {
+  // Before the run's own mask, which needs every variable set: a dry run does not.
+  const mask = new SecretsMask();
+  mask.registerSetFrom(JSON.stringify(config.auth ?? {}));
+  for (const test of tests) mask.registerSetFrom([...(test.setup ?? []), ...test.steps].join('\n'));
   const lines = tests.flatMap((test) =>
     (test.cuts ?? []).flatMap(({ field, index, line }) => {
       const where = index === undefined ? field : field === 'setup' ? `setup step ${index}` : `step ${index}`;
       const list = field === 'setup' ? test.setup : test.steps;
       return [
-        `  ${test.summary} (${path.relative(cwd, test.path)}) ${where}, line ${line}:`,
-        `      ${index === undefined ? test.summary : list?.[index - 1]}`,
+        `  ${mask.mask(test.summary)} (${path.relative(cwd, test.path)}) ${where}, line ${line}:`,
+        `      ${mask.mask((index === undefined ? test.summary : list?.[index - 1]) ?? '')}`,
       ];
     }),
   );
@@ -780,8 +785,8 @@ function cutTextWarning(tests: TestFile[], cwd: string): RunWarning | undefined 
     title: 'Authoring (" #" starts a comment in YAML, so this text is cut short there):',
     lines: [
       ...lines,
-      'The text above is all that runs: what came after the # is neither done nor checked. ' +
-        "Quote the whole value to keep it ('verify order \"#1001\" is shown'), or put a space after the # if it is a comment.",
+      'The text above is all that is read: what came after the # is neither done nor checked. ' +
+        "Quote the whole value to keep it ('verify order \"#1001\" is shown'). A comment that was meant goes after the closing quote.",
     ],
     spaced: true,
   };
@@ -999,7 +1004,7 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
   // is added later.
   const authoring = detectMissingValues(parsed);
   emitWarning(authoringWarning(authoring, options.cwd), warnings);
-  emitWarning(cutTextWarning(parsed, options.cwd), warnings);
+  emitWarning(cutTextWarning(parsed, config, options.cwd), warnings);
 
   // The gate sits here, above preflight, the browser launch and the key check, so
   // it costs nothing when it fires (D7) — the whole point is to fail before the

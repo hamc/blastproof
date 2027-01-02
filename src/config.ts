@@ -578,6 +578,13 @@ export function findUnknownConfigKeys(
   return warnings;
 }
 
+/** The sentences of an `auth` recipe, the default one's or a role's, in any environment. */
+function isAuthSentence(keys: readonly string[]): boolean {
+  const own = keys[0] === 'environments' ? keys.slice(2) : keys;
+  const field = own[1] === 'roles' ? own.slice(3) : own.slice(1);
+  return own[0] === 'auth' && field.length === 1 && (field[0] === 'steps' || field[0] === 'verify');
+}
+
 /**
  * Loads and validates `.blastproof/config.yaml` from `cwd`.
  * Throws ConfigError with an actionable message on any problem.
@@ -601,7 +608,7 @@ export async function loadConfig(
 
   let data: unknown;
   try {
-    const parsed = parseYamlOrExplain(raw, CONFIG_RELATIVE_PATH);
+    const parsed = parseYamlOrExplain(raw, CONFIG_RELATIVE_PATH, isAuthSentence);
     data = parsed.data;
     for (const warning of parsed.warnings) console.warn(`warning: ${warning}`);
     // Located and not quoted, as every message about this file is (#224): a

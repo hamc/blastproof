@@ -51,7 +51,7 @@ inputs:
     required: false
     default: 'false'
   fail-on-authoring:
-    description: 'Fail when a test step enters a value but names none. Warns without this.'
+    description: 'Fail when a test step enters a value but names none, or a YAML comment cuts it short. Warns without this.'
     required: false
     default: 'false'
   write:

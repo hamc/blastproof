@@ -35,15 +35,10 @@ const REASONS: Record<ErrorCode, string> = {
 
 const UNKNOWN_REASON = 'the file is not valid YAML';
 
-/** The line and column of an offset, 1-based as the library prints them. */
-function position(raw: string, offset: number): { line: number; column: number } {
-  const before = raw.slice(0, offset);
-  return { line: before.split('\n').length, column: offset - before.lastIndexOf('\n') };
-}
-
+/** "line L, column C" for an offset, 1-based as the library prints it. */
 function located(raw: string, offset: number): string {
-  const { line, column } = position(raw, offset);
-  return `line ${line}, column ${column}`;
+  const before = raw.slice(0, offset);
+  return `line ${before.split('\n').length}, column ${offset - before.lastIndexOf('\n')}`;
 }
 
 function describe(raw: string, problem: YAMLError): string {
@@ -64,8 +59,12 @@ function unresolvedAliasOffset(doc: Document): number | undefined {
   return offset;
 }
 
-/** The fields holding sentences people write, in a test file and in an `auth` recipe. */
-const SENTENCE_FIELDS: ReadonlySet<string> = new Set(['summary', 'setup', 'steps', 'verify']);
+/**
+ * Whether the text under these keys, outermost first, is a sentence somebody
+ * wrote and the caller reads. Each file's loader knows its own fields; a key of
+ * the same name elsewhere is not one (design say-when-a-comment-cuts-a-step, D1).
+ */
+export type IsSentence = (keys: readonly string[]) => boolean;
 
 /** A sentence a YAML comment cut short (design say-when-a-comment-cuts-a-step, D1). */
 export interface CutText {
@@ -84,23 +83,38 @@ export interface CutText {
  * nothing fails (#261). Told from a comment somebody meant by either of two
  * signs: the `#` is glued to what follows it, or a double quote is left open.
  */
-function cutTexts(doc: Document, raw: string): CutText[] {
+function cutTexts(doc: Document, raw: string, isSentence: IsSentence): CutText[] {
   const cuts: CutText[] = [];
+  // The scalars come in the order they are written, so lines are counted once.
+  let line = 1;
+  let lineStart = 0;
   visit(doc, {
     Scalar(key, node, ancestors) {
       if (key === 'key' || node.type !== 'PLAIN' || typeof node.value !== 'string' || !node.range) return;
-      const field = ancestors.filter((ancestor) => isPair(ancestor)).at(-1);
-      const name = isPair(field) && isScalar(field.key) ? String(field.key.value) : '';
-      if (!SENTENCE_FIELDS.has(name)) return;
+      const keys = ancestors.flatMap((ancestor) =>
+        isPair(ancestor) ? [isScalar(ancestor.key) ? String(ancestor.key.value) : ''] : [],
+      );
+      if (!isSentence(keys)) return;
       const end = node.range[1];
       // At most the rest of one line: a comment on the next line cuts nothing.
-      const comment = /^[ \t]+#(.?)/.exec(raw.slice(end, (raw.indexOf('\n', end) + 1 || raw.length + 1) - 1));
-      if (!comment) return;
-      const glued = /[^\s#]/.test(comment[1]!);
+      const comment = /[ \t]+#(.?)/y;
+      comment.lastIndex = end;
+      const found = comment.exec(raw);
+      if (!found) return;
+      const glued = /[^\s#]/.test(found[1]!);
       const open = node.value.split('"').length % 2 === 0;
       if (!glued && !open) return;
-      const { line, column } = position(raw, end + comment[0].indexOf('#'));
-      cuts.push({ field: name, ...(typeof key === 'number' ? { index: key + 1 } : {}), line, column });
+      const hash = end + found[0].indexOf('#');
+      for (let next = raw.indexOf('\n', lineStart); next !== -1 && next < hash; next = raw.indexOf('\n', lineStart)) {
+        line++;
+        lineStart = next + 1;
+      }
+      cuts.push({
+        field: keys.at(-1)!,
+        ...(typeof key === 'number' ? { index: key + 1 } : {}),
+        line,
+        column: hash - lineStart + 1,
+      });
     },
   });
   return cuts;
@@ -125,7 +139,7 @@ export interface ParsedYaml {
  * with the source in them, so they are returned instead, written the same way
  * as errors (D3).
  */
-export function parseYamlOrExplain(raw: string, file: string): ParsedYaml {
+export function parseYamlOrExplain(raw: string, file: string, isSentence: IsSentence = () => false): ParsedYaml {
   // 'error', not 'silent': 'silent' also drops the multiple-documents error, and
   // a stray `---` then loses the rest of the file. 'error' keeps it, and still
   // stops the library printing warnings, `toJS`'s included, which quote keys.
@@ -134,7 +148,7 @@ export function parseYamlOrExplain(raw: string, file: string): ParsedYaml {
   if (error) throw new Error(`Invalid YAML in ${file} ${describe(raw, error)}`);
   const warnings = doc.warnings.map((warning) => `${file} ${describe(raw, warning)}`);
   try {
-    return { data: doc.toJS(), cuts: cutTexts(doc, raw), warnings };
+    return { data: doc.toJS(), cuts: cutTexts(doc, raw, isSentence), warnings };
   } catch {
     // An alias to an anchor that is not set throws here, with the alias's name
     // in its message: `password: *Hunter2` would quote the password. The only

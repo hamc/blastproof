@@ -94,7 +94,8 @@ describe('parseYamlOrExplain', () => {
 
   // design say-when-a-comment-cuts-a-step (#261)
   describe('a sentence a comment cuts short', () => {
-    const cuts = (raw: string) => parseYamlOrExplain(raw, 'f.yaml').cuts;
+    const SENTENCES = ['summary', 'setup', 'steps', 'verify'];
+    const cuts = (raw: string) => parseYamlOrExplain(raw, 'f.yaml', (keys) => SENTENCES.includes(keys.at(-1)!)).cuts;
 
     it('is found where the # is glued to the next character, or a double quote is left open', () => {
       expect(cuts('summary: Order #7\nsteps:\n  - open it\n  - verify "Refund order #BP-1" is shown\n')).toEqual([
@@ -124,6 +125,8 @@ describe('parseYamlOrExplain', () => {
             'steps: #all of them',
             '  - fill the note field   # runs',
             '  - fill it with x #',
+            '  - fill it with y ## note',
+            '  - fill it with z ##note',
             '  - "verify order #7"',
             "  - 'verify \"order #7\"' #quoted",
             '  - open /#/login and C# code',
@@ -247,14 +250,31 @@ describe('a sentence a comment cuts short, as reported (#261)', () => {
     expect(await runCommand({ cwd: dir, tags: [], dryRun: true, failOnAuthoring: true })).toBe(0);
   });
 
+  it("only the test's own text is looked at, and a value it references is masked", async () => {
+    vi.stubEnv('BP_CUT_PW', SECRET);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await test(`verify: total is #42\nnotes:\n  steps:\n    - old #12\nsteps:\n  - open the page\n`);
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true, failOnAuthoring: true })).toBe(0);
+    await test(`steps:\n  - fill the code with {{env.BP_CUT_PW}}\n  - fill the password with ${SECRET} #1x\n`);
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true, json: 'o.json' })).toBe(0);
+    vi.unstubAllEnvs();
+    const printed = error.mock.calls.flat().join('\n') + (await readFile(path.join(dir, 'o.json'), 'utf8'));
+    expect(printed).toContain('fill the password with [redacted BP_CUT_PW]');
+    expect(printed).not.toContain(SECRET);
+  });
+
   it('a config is located and not quoted', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await writeFile(
       path.join(dir, '.blastproof', 'config.yaml'),
-      `base_url: http://localhost:1\nauth:\n  steps:\n    - fill the password with ${SECRET} #1x\n`,
+      `base_url: http://localhost:1\nauth:\n  steps:\n    - fill the password with ${SECRET} #1x\n` +
+        '  roles:\n    admin:\n      steps: [log in]\n      verify: sees #8\n' +
+        'environments:\n  ci:\n    auth:\n      steps: [open #9\n        ]\n',
     );
     await loadConfig(dir);
     const printed = warn.mock.calls.flat().join('\n');
+    expect(printed.match(/at line \d+/g)).toEqual(['at line 4', 'at line 8', 'at line 12']);
     expect(printed).toContain('config.yaml at line 4, column');
     expect(printed).toContain('"steps" text before it is cut short');
     expect(printed).not.toContain(SECRET);

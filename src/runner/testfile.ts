@@ -69,6 +69,11 @@ function formatIssues(error: z.ZodError): string {
     .join('\n');
 }
 
+/** A test's own text. The schema drops every other key, so nothing under one runs. */
+function isTestSentence(keys: readonly string[]): boolean {
+  return keys.length === 1 && ['summary', 'setup', 'steps'].includes(keys[0]!);
+}
+
 /** Parses and validates a single YAML test file. Throws TestFileError naming file and field. */
 export async function parseTestFile(filePath: string, root?: string): Promise<TestFile> {
   let raw: string;
@@ -81,7 +86,7 @@ export async function parseTestFile(filePath: string, root?: string): Promise<Te
   let data: unknown;
   let cuts: CutText[] = [];
   try {
-    const parsed = parseYamlOrExplain(raw, filePath);
+    const parsed = parseYamlOrExplain(raw, filePath, isTestSentence);
     data = parsed.data;
     cuts = parsed.cuts;
     for (const warning of parsed.warnings) console.warn(`warning: ${warning}`);
