@@ -5,6 +5,14 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Security
+
+- **A secret with a quote, a backslash or an apostrophe is masked in a snapshot**
+  ([#245](https://github.com/hamc/blastproof/issues/245)). The snapshot escapes these characters
+  when it prints an element's name, and sometimes its text, and the mask looked only for the value
+  as it is. A page that showed such a value from `{{env.*}}` sent it to the model provider, and
+  could put it in a report. If a page your tests visit shows one, consider changing that secret.
+
 ## [0.43.0] — 2026-12-27
 
 Minor. A failure is easier to fix: the reports say what the browser saw go wrong, and `--json` gives

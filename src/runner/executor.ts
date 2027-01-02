@@ -554,7 +554,7 @@ async function runTest(
       reasoning: mask(action.reasoning),
       expectation: action.expectation === undefined ? undefined : mask(action.expectation),
     };
-    // The target too: its name is read off a masked snapshot, but unescaped.
+    // The target too, although its name is read off a masked snapshot: this leaves the process.
     stepActions.push({
       action: mask(describeAction(maskedAction)),
       ...(maskedAction.expectation === undefined ? {} : { expectation: maskedAction.expectation }),
@@ -1249,10 +1249,8 @@ async function runTest(
           emitAction(index, action, result);
           // Saved as the snapshot named it and as the model wrote it, masked
           // like everything else that leaves the process (design D2). The
-          // name too, although it was read from a masked snapshot: the
-          // snapshot prints a name escaped, the mask looks for the secret as
-          // it is, and unquoting the line gives back a secret that holds a
-          // quote or a backslash (second review).
+          // name too, although it was read from a masked snapshot: once it was
+          // not masked there, for a secret the snapshot escaped (#245).
           performed.push({
             action: action.action,
             ...(action.target?.role === undefined ? {} : { role: action.target.role }),

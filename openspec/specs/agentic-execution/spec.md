@@ -630,7 +630,7 @@ This requirement applies to setup steps on the same terms as ordinary ones, beca
 - **THEN** it is refused on the same terms, because the steps after it depend on the precondition it did not establish
 
 ### Requirement: The mask compares by normalization, not by byte equality
-The run-wide mask SHALL redact any occurrence of a registered value that matches it **case-insensitively, with runs of whitespace matched as runs of whitespace** — the same normalization this specification already applies when deciding whether a typed value came from the application. The literal and percent-encoded forms SHALL keep being redacted, so nothing masked today stops being masked.
+The run-wide mask SHALL redact any occurrence of a registered value that matches it **case-insensitively, with runs of whitespace matched as runs of whitespace** — the same normalization this specification already applies when deciding whether a typed value came from the application. The literal and percent-encoded forms SHALL keep being redacted, so nothing masked today stops being masked. The forms the accessibility snapshot itself prints a value in, with `"` and `\` escaped and `'` doubled, SHALL be redacted too, and SHALL NOT count as a near-miss.
 
 No further normalization SHALL be applied, and no catalogue of application-side transforms SHALL be maintained. A value the application re-encodes, hashes or truncates produces a string this comparison cannot recognise, and that limit is stated rather than papered over.
 
@@ -651,6 +651,10 @@ The comparison SHALL be a property of the mask itself, so every channel it alrea
 #### Scenario: An unrecognisable transform is not claimed
 - **WHEN** the application renders a registered value base64-encoded or hashed
 - **THEN** the mask does not redact it, and the documentation says this is the boundary
+
+#### Scenario: The snapshot's own escaping
+- **WHEN** a button is named by a registered value `pa"ss`, which the snapshot prints as `button "pa\"ss"`
+- **THEN** it reads `button "[redacted NAME]"`, and the run does not warn that the application reformatted the value
 
 ### Requirement: A near-miss is reported once, by variable name
 When the mask redacts an occurrence that its literal comparison alone would have missed, the run SHALL report it: the application returned that secret in a form differing from the value supplied, it was redacted, and a form this tool cannot recognise would not have been.

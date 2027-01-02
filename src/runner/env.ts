@@ -101,6 +101,18 @@ export function labelledVariables(text: string): string[] {
   return [...names];
 }
 
+/**
+ * A value in every form an accessibility snapshot prints it in (design
+ * mask-a-secret-the-snapshot-escaped, D1): as it is; with `"` and `\` escaped,
+ * in a name or in text YAML has to quote; and either of them with `'` doubled,
+ * in a name on a line YAML quotes whole, as it does one holding `: `. The first
+ * of those two is a name that starts and ends with `/`, which is not escaped.
+ */
+function asTheSnapshotPrints(value: string): string[] {
+  const escaped = value.replace(/["\\]/g, '\\$&');
+  return [value, escaped].flatMap((form) => [form, form.replace(/'/g, "''")]);
+}
+
 /** A registered value, the pattern that finds it and its label, built once per value. */
 interface CompiledSecret {
   value: string;
@@ -180,20 +192,18 @@ export class SecretsMask {
   /**
    * Registers a value and the forms it takes on the way to a prompt. `navigate`
    * reports a resolved URL, and `new URL()` percent-encodes — so a secret with a
-   * space stopped matching a literal search and passed through unmasked.
+   * space stopped matching a literal search and passed through unmasked. The
+   * snapshot escapes too (`asTheSnapshotPrints`).
    * This cannot cover every transform a page might apply; see the README.
    */
   add(value: string, name?: string): void {
     if (!value) return;
-    this.secrets.add(value);
     this.compiled = undefined;
-    // First name wins: two variables holding the same value are the same secret,
-    // and a warning naming either one sends the reader to the same place.
-    if (name !== undefined && !this.names.has(value)) this.names.set(value, name);
-    const encoded = encodeURIComponent(value);
-    if (encoded !== value) {
-      this.secrets.add(encoded);
-      if (name !== undefined && !this.names.has(encoded)) this.names.set(encoded, name);
+    for (const form of [value, encodeURIComponent(value)].flatMap(asTheSnapshotPrints)) {
+      this.secrets.add(form);
+      // First name wins: two variables holding the same value are the same secret,
+      // and a warning naming either one sends the reader to the same place.
+      if (name !== undefined && !this.names.has(form)) this.names.set(form, name);
     }
   }
 
