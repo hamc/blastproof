@@ -56,7 +56,7 @@ A run stopped by its budget or deadline, or by a model provider refusing a call,
 ### Requirement: The worst case is knowable before spending anything
 The `run` command SHALL be able to report the maximum number of model calls a selection could make, derived from the step counts and the per-step iteration ceiling, without contacting a provider.
 
-The ceiling SHALL count the login journey only when the selection can incur it. Where every selected test declares `auth: false`, the run performs no login, and the reported worst case SHALL NOT include one. It SHALL count one login journey for each role the selection needs, and, for each with a `verify`, every judgment that verification can make. The estimate and the run SHALL read the same selection, so the number cannot describe work the run will not do.
+The ceiling SHALL count the login journey only when the selection can incur it. Where every selected test declares `auth: false`, the run performs no login, and the reported worst case SHALL NOT include one. It SHALL count one login journey for each role the selection needs, and, for each session with a `verify`, whatever its strategy, every judgment that verification can make, those on a cached session beside those of the login it may fall back to. The estimate and the run SHALL read the same selection, so the number cannot describe work the run will not do.
 
 Where a first judge is configured, the ceiling SHALL count two calls for every judgment, the first judge's and the LLM judge's, since a judgment it does not pass makes both.
 
@@ -79,6 +79,10 @@ Where a first judge is configured, the ceiling SHALL count two calls for every j
 #### Scenario: A first judge raises the ceiling
 - **WHEN** `first_judge` is configured
 - **THEN** the reported ceiling counts both judges' calls for every judgment, and is higher than the same selection's ceiling without it
+
+#### Scenario: A session with no login journey is charged for its verification
+- **WHEN** a selected test wants a session from `storage_state` that has a `verify`
+- **THEN** the reported ceiling includes the judgments of that check, and says so
 
 ### Requirement: A run reports what it spent
 A run SHALL report the model calls and tokens it actually spent, for a completed run and for one stopped by its own budget or deadline alike. Where a limit is configured, the report SHALL name the spend against that limit; where none is, it SHALL report the figure alone.

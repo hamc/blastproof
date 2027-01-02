@@ -7,4 +7,4 @@
 - [x] 1.5 Tests, and a run in a real browser against the demo app with an expired session of each kind
 - [x] 1.6 `docs/auth.md`, the `init` template, `AGENTS.md`, the CHANGELOG
 - [x] 1.7 `npm run build`, `npm run typecheck`, `npm test` pass
-- [ ] 1.8 Archive in the same pull request, as its own commit
+- [x] 1.8 Archive in the same pull request, as its own commit
