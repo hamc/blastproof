@@ -5,6 +5,11 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.45.0] — 2027-01-02
+
+Minor. A step such as `verify order #1001` could lose its number without a word. Read "Changed" if you
+use `--fail-on-authoring`.
+
 ### Added
 
 - **A step cut short by a YAML comment is reported**
