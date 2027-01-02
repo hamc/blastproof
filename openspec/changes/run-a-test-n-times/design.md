@@ -18,7 +18,7 @@ The summary has one row a test: `PASS`, `FAIL` or `MIXED`, and "4 of 5 passed", 
 
 One failed run fails the command, as one failed test does. Passing because most runs passed would be a retry until green. `--min-score` replaces that rule here as it does elsewhere.
 
-A repeated test weighs what it weighs once, and earns the share of its executed runs that passed. Counting each run as a test was rejected: a file that cannot be parsed has one result, so under `--repeat 5` it would weigh a fifth of the others and raise the score.
+In the score a repeated test is one test, and it passed when every executed run of it did. The first version gave it the share of its runs that passed. Review showed what that does: a P0 test that fails once and then passes four times scores 0 in a plain run and 80 under `--repeat 5`, so `--min-score 80` went from red to green by running it again. The share is reported beside the score instead. Counting each run as a test was rejected for the same reason, and because a file that cannot be parsed has one result and would weigh a fifth of the others.
 
 **100 means nothing failed.** `scoring` already says a threshold of 100 is strict, and rounding broke it: 300 P0 tests and one failed P2 scored 99.9, shown as 100. Repeating makes small shares common, so a score with a failure in it is at most 99.
 
@@ -35,3 +35,7 @@ A replayed step does not ask the model, so repeating it measures the saved path.
 - **A history kept between runs.** `actions/cache` saves only when the job succeeds, so in CI it would keep the passes and lose the failures. Between two runs the code, the data and the environment change too, and a mixed history would not say which did it.
 - **Quarantine.** Left for later: it can be decided once instability is measured.
 - **`--repeat` on `test`.** It is the pull request pipeline; measuring a test is done apart from it.
+
+## D7: at most 1000
+
+A number with a few zeros too many would otherwise end in the engine's own error. A budget is the way to bound a long measurement, and a stop leaves the rest not run, counted in the rows and not listed one by one.

@@ -20,7 +20,10 @@ export interface RepeatedTest {
 export function repeatedTests(results: readonly TestResult[]): RepeatedTest[] {
   const byFile = new Map<string, TestResult[]>();
   for (const result of results) {
-    if (result.run) byFile.set(result.file, [...(byFile.get(result.file) ?? []), result]);
+    if (!result.run) continue;
+    const runs = byFile.get(result.file);
+    if (runs) runs.push(result);
+    else byFile.set(result.file, [result]);
   }
   return [...byFile.values()].map((runs) => {
     const count = (status: TestResult['status']): number => runs.filter((run) => run.status === status).length;
@@ -47,6 +50,7 @@ export function repeatedLabel(test: RepeatedTest): 'PASS' | 'FAIL' | 'MIXED' | '
 /** `4 of 5 passed`, over the runs that executed, and how many did not. */
 export function repeatedCounts(test: RepeatedTest): string {
   const executed = test.passed + test.failed;
+  if (executed === 0) return `${test.notRun} not run`;
   return `${test.passed} of ${executed} passed${test.notRun > 0 ? `, ${test.notRun} not run` : ''}`;
 }
 

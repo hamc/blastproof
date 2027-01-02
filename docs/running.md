@@ -125,11 +125,11 @@ MIXED  4 of 5 passed  P0  Guest checks out  12.4s on average
 
 `MIXED` passed in some runs and failed in others, and each failed run is listed with its step, its reason and its screenshot. `FAIL` failed every time, which points at the application or at the test as written. Five green runs are not proof: a test that fails once in ten passes five in a row more often than not.
 
-- **It is not a retry.** One failed run fails the command. With `--min-score`, a test counts for the share of its runs that passed.
+- **It is not a retry.** One failed run fails the command. With `--min-score`, a test counts as passed only when every run of it passed.
 - **The application has to be the same each time.** A test that writes data meets what its earlier runs left, and can fail for that alone. Reset the application between runs or repeat tests that only read. The tests run in rounds, the whole selection and then the whole selection again, and a test never runs beside itself.
-- **It costs n times the calls.** `--dry-run --repeat 5` shows the ceiling, and a `budget:` covers all the runs together. Runs it stops are counted as not run.
+- **It costs n times the calls.** n is at most 1000. `--dry-run --repeat 5` shows the ceiling, and a `budget:` covers all the runs together. Runs it stops are counted as not run.
 - **Replay is off**, even when the config turns it on, because a replayed step repeats the saved path instead of asking the model. `--replay` turns it back on.
-- **The login happens once**, so a login journey in `auth:` is not repeated. A test with `auth: false` that signs in is.
+- **The login happens once**, so a login journey in `auth:` is not repeated. A test with `auth: false` that signs in is. A test that signs the user out on the server can leave every later run signed out.
 
 ## A run a program can read
 
@@ -171,6 +171,7 @@ The example is shortened: a test also has its steps, and the failed step has the
 - `outcome` is the exit code in a word: `passed`, `failed`, `incomplete` (a budget or the model provider stopped the run) or `error` (exit 2, with the reason in `errors`). With `--min-score` a run can pass with a failed test in it, and a run that selected no test passes with `tests` empty.
 - The file is written as `unfinished` when the run starts and again when it ends, so it does not hold an earlier run's results. A flag the CLI rejects ends the command before that, and leaves the file as it was.
 - With `--dry-run` it has `selected` and `maxModelCalls`, and needs no key and no browser.
+- With `--repeat` it has `repeat` and, in `repeated`, how many runs of each test `passed`, `failed` and were `notRun`. `tests` then has one entry for each run, with its number in `run`.
 - `test --json` has the outcome of the whole command, a draft that failed included, and the tests it ran. The drafts themselves are not in it.
 - A field that does not apply is absent. New fields can appear; `version` goes up when an existing one changes meaning or goes away.
 - Secrets are masked as in the other reports. Screenshots cannot be: `screenshotMayShowSecrets` is there when the run held an `{{env.*}}` value.

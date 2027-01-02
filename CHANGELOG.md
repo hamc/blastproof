@@ -10,8 +10,8 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 - **`run --repeat <n>` says how steady a test is**
   ([#263](https://github.com/hamc/blastproof/issues/263)). It runs each selected test n times on the same
   code and reports how many of its runs passed, with the step and reason of each that failed. A test that
-  went both ways shows as `MIXED`. It is not a retry: one failed run fails the command. All the reports
-  carry it.
+  went both ways shows as `MIXED`. It is not a retry: one failed run fails the command, and under `--min-score` a
+  test counts as passed only when all its runs passed. All the reports carry it.
 
 ### Fixed
 

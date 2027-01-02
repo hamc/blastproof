@@ -123,7 +123,7 @@ describe('run --repeat', () => {
     expect(printed).toContain('earlier runs left');
 
     const report = await json();
-    expect(report).toMatchObject({ outcome: 'failed', repeat: 4, score: 94 });
+    expect(report).toMatchObject({ outcome: 'failed', repeat: 4, score: 75 });
     expect(report.repeated).toEqual([
       { file: '.blastproof/tests/a.yaml', summary: 'Cart', passed: 4, failed: 0, notRun: 0 },
       { file: '.blastproof/tests/b.yaml', summary: 'Notes', passed: 3, failed: 1, notRun: 0 },
@@ -141,6 +141,7 @@ describe('run --repeat', () => {
     expect(html).toContain('<span class="tag mixed">MIXED</span>');
     expect(html).toContain('3 of 4 passed');
     expect(html).toContain('run 3 of 4');
+    expect(html).toContain('earlier runs left');
   });
 
   it('counts the runs a stop left out as not run, and never as steadiness', async () => {
@@ -153,6 +154,62 @@ describe('run --repeat', () => {
       [2, 1],
       [1, 2],
     ]);
+  });
+
+  it('is not green under --min-score for having passed most of the time', async () => {
+    outcomes((summary, time) => (summary === 'Cart' && time === 1 ? 'failed' : 'passed'));
+    expect(await run({ repeat: 5, minScore: 80 })).toBe(1);
+  });
+
+  it('labels a test that failed every run, and one that never ran', async () => {
+    outcomes((summary) => (summary === 'Cart' ? 'failed' : 'stop'));
+    expect(await run({ repeat: 2, html: 'report.html', junit: 'junit.xml' })).toBe(1);
+    const printed = logs.join('\n');
+    expect(printed).toMatch(/FAIL +0 of 1 passed, 1 not run +P0 +Cart/);
+    expect(printed).toMatch(/NOT RUN +2 not run +P2 +Notes *$/m);
+    expect(printed).toContain('3 run(s) not run (run stopped:');
+    expect(printed).not.toMatch(/^ {2}- /m);
+    expect(await readFile(path.join(dir, 'junit.xml'), 'utf8')).toContain('name="Notes (run 2 of 2)"');
+  });
+
+  it('keeps two tests with one summary apart, and a file it cannot parse in the list', async () => {
+    await write('tests/b.yaml', 'summary: Cart <b>\nsteps:\n  - verify it\n');
+    await write('tests/c.yaml', 'summary: Cart <b>\nsteps:\n  - verify it\n');
+    await write('tests/d.yaml', 'summary: [\n');
+    await run({ repeat: 2, html: 'report.html' });
+    const printed = logs.join('\n');
+    expect(printed).toMatch(/PASS +2 of 2 passed +P1 +Cart <b> \(.*b\.yaml\)/);
+    expect(printed).toMatch(/PASS +2 of 2 passed +P1 +Cart <b> \(.*c\.yaml\)/);
+    expect(printed).toMatch(/FAIL +P1 .*d\.yaml/);
+    expect((await json()).repeated).toHaveLength(3);
+    const html = await readFile(path.join(dir, 'report.html'), 'utf8');
+    expect(html).toContain('<td>Cart &lt;b&gt;</td>');
+    expect(html).not.toContain('<td>Cart <b></td>');
+  });
+
+  it('charges the login once to the ceiling, and leaves every run not run when it is stopped', async () => {
+    await write('config.yaml', `${CONFIG}auth:\n  steps:\n    - log in\n`);
+    await run({ dryRun: true });
+    const once = (await json()).maxModelCalls;
+    await run({ dryRun: true, repeat: 2 });
+    const twice = (await json()).maxModelCalls;
+    await run({ dryRun: true, repeat: 3 });
+    const thrice = (await json()).maxModelCalls;
+    expect(thrice - twice).toBe(twice - once);
+    expect(twice - once).toBeLessThan(once);
+    outcomes(() => 'stop');
+    expect(await run({ repeat: 3 })).toBe(1);
+    const report = await json();
+    expect(report.repeated.map((t: { notRun: number }) => t.notRun)).toEqual([3, 3]);
+    expect(Object.keys(report)).not.toContain('score');
+  });
+
+  it('ends a long repeat at once when the budget stops it', async () => {
+    outcomes(() => 'stop');
+    const started = Date.now();
+    expect(await run({ repeat: 1000 })).toBe(1);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(mocks.execute).toHaveBeenCalledTimes(1);
   });
 
   it('asks the model every time unless --replay says otherwise', async () => {
@@ -173,6 +230,7 @@ describe('run --repeat', () => {
     const once = (await json()).maxModelCalls;
     await run({ dryRun: true, repeat: 5 });
     expect(await json()).toMatchObject({ maxModelCalls: once * 5, repeat: 5 });
+    expect(Object.keys(await json())).not.toContain('repeated');
     expect(logs.join('\n')).toContain('2 test(s) selected, 5 runs each,');
   });
 
@@ -203,15 +261,12 @@ describe('computeScore', () => {
     expect(computeScore([result('broken', 'failed'), ...runs])).toBe(50);
   });
 
-  it('takes the executed runs alone', () => {
+  it('passes a repeated test only when every executed run passed', () => {
     const of = 3;
-    expect(
-      computeScore([
-        result('a', 'passed', { number: 1, of }),
-        result('a', 'failed', { number: 2, of }),
-        result('a', 'not-run', { number: 3, of }),
-      ]),
-    ).toBe(50);
+    const runs = (...statuses: TestResult['status'][]) => statuses.map((s, i) => result('a', s, { number: i + 1, of }));
+    expect(computeScore([...runs('passed', 'failed', 'passed'), result('b', 'passed')])).toBe(50);
+    expect(computeScore([...runs('passed', 'passed', 'not-run'), result('b', 'failed')])).toBe(50);
+    expect(computeScore([...runs('not-run', 'not-run', 'not-run'), result('b', 'passed')])).toBe(100);
   });
 
   it('is never 100 with a failed test, however small its share', () => {

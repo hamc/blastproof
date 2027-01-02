@@ -104,7 +104,7 @@ export function renderJson(record: RunRecord, exitCode: number | undefined, cwd:
     repeat: record.repeat,
     // The same tests as in `tests`, which then has one entry for each run.
     repeated:
-      record.repeat === undefined
+      record.repeat === undefined || record.dryRun
         ? undefined
         : repeatedTests(record.results).map(({ file, summary, passed, failed, notRun }) => ({
             file: relative(file),

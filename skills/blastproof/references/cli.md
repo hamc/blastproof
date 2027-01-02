@@ -32,7 +32,7 @@ Executes tests and reports a priority-weighted score.
 | `--environment <name>` | run in this environment of the config's `environments:`; a name it does not define exits 2 |
 | `--url <url>` | override `base_url` for this run; the config file is untouched |
 | `--dry-run` | resolve selection and print it; no browser, no model call |
-| `--repeat <n>` | run each selected test n times on the same code and report how many of its runs passed. One failed run still fails the command: it measures a test, it does not retry it. n times the model calls, so select with `--query` first |
+| `--repeat <n>` | run each selected test n times on the same code and report how many of its runs passed. At most 1000. It measures a test, it does not retry it: a test with one failed run is a failed test. n times the model calls, so select with `--query` first |
 | `--min-score <n>` | exit 1 below this score; 0–100 |
 | `--junit [path]` | write a JUnit report; the path is optional and defaults to `.blastproof/reports/<session>/junit.xml` |
 | `--html [path]` | write a self-contained HTML report; the path is optional and defaults to `.blastproof/reports/<session>/report.html`. If the run referenced any `{{env.*}}` value, failure screenshots are linked instead of embedded |

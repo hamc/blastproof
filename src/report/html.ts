@@ -287,13 +287,13 @@ export async function renderHtml(
   const repeatedSection =
     repeated.length === 0
       ? ''
-      : '  <table>\n    <thead><tr><th>Status</th><th>Priority</th><th>Test</th><th>Runs</th><th class="num">Mean time</th></tr></thead>\n    <tbody>\n' +
+      : '  <table>\n    <thead><tr><th>Status</th><th>Priority</th><th>Test</th><th>File</th><th>Runs</th><th class="num">Mean time</th></tr></thead>\n    <tbody>\n' +
         repeated
           .map((t) => {
             const label = repeatedLabel(t);
             return (
               `      <tr><td><span class="tag ${repeatedClass[label]}">${label}</span></td><td>${escapeHtml(t.priority)}</td>` +
-              `<td>${escapeHtml(t.summary)}</td><td>${repeatedCounts(t)}</td><td class="num">${label === 'NOT RUN' ? '—' : seconds(t.meanMs)}</td></tr>`
+              `<td>${escapeHtml(t.summary)}</td><td>${escapeHtml(meta.cwd ? path.relative(meta.cwd, t.file) : t.file)}</td><td>${repeatedCounts(t)}</td><td class="num">${label === 'NOT RUN' ? '—' : seconds(t.meanMs)}</td></tr>`
             );
           })
           .join('\n') +

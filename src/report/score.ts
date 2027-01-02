@@ -16,10 +16,10 @@ const DEFAULT_WEIGHT = WEIGHTS.P1!;
  * quieter one (the app broke), when neither claim has any evidence behind it
  * (design D4, risk note).
  *
- * A test run several times (`--repeat`) weighs what it would weigh once, and
- * passes the part of it that its executed runs passed: counted run by run, a
- * file that could not be parsed, which has one result, would weigh a fifth of
- * the others under `--repeat 5` (design run-a-test-n-times, D4).
+ * A test run several times (`--repeat`) is one test, which passed when every run
+ * of it that executed did. Given the share it passed, a test failing once and
+ * then passing four times scored 80, and `--min-score 80` turned a red gate
+ * green by running it again (design run-a-test-n-times, D4).
  *
  * 100 means nothing failed. Rounding gave it to 99.7 too, and a large suite then
  * met `--min-score 100` with a failed test. Pure — the caller owns all I/O.
@@ -34,10 +34,9 @@ export function computeScore(results: TestResult[]): number {
     if (result.status === 'passed') passed += weightOf(result.priority);
   }
   for (const test of repeatedTests(results)) {
-    const executed = test.passed + test.failed;
-    if (executed === 0) continue;
+    if (test.passed + test.failed === 0) continue;
     total += weightOf(test.priority);
-    passed += (weightOf(test.priority) * test.passed) / executed;
+    if (test.failed === 0) passed += weightOf(test.priority);
   }
   if (total === 0) return 100;
   const score = Math.round((100 * passed) / total);

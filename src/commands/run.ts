@@ -319,15 +319,18 @@ function statusLabel(status: TestResult['status']): string {
 
 /** The summary of a run under `--repeat`: one row a test, then what its failed runs said. */
 function printRepeatedRows(repeated: RepeatedTest[], once: TestResult[]): void {
+  // Two tests can share a summary, and this row is all the summary says of one that passed.
+  const named = ({ summary, file }: { summary: string; file: string }): string =>
+    repeated.filter((test) => test.summary === summary).length > 1 ? `${summary} (${file})` : summary;
   const rows = [
     ...once.map((r) => ({ label: statusLabel(r.status), counts: '', priority: r.priority, summary: r.summary, ms: r.durationMs })),
-    ...repeated.map((t) => ({ label: repeatedLabel(t), counts: repeatedCounts(t), priority: t.priority, summary: t.summary, ms: t.meanMs })),
+    ...repeated.map((t) => ({ label: repeatedLabel(t), counts: repeatedCounts(t), priority: t.priority, summary: named(t), ms: t.meanMs })),
   ];
   const width = (key: 'label' | 'counts' | 'summary') => Math.max(...rows.map((row) => row[key].length));
   for (const row of rows) {
     console.log(
       `${row.label.padEnd(width('label'))}  ${row.counts.padEnd(width('counts'))}  ${row.priority}  ` +
-        `${row.summary.padEnd(width('summary'))}  ${(row.ms / 1000).toFixed(1)}s${row.counts === '' ? '' : ' on average'}`,
+        `${row.summary.padEnd(width('summary'))}${row.label === 'NOT RUN' ? '' : `  ${(row.ms / 1000).toFixed(1)}s${row.counts === '' ? '' : ' on average'}`}`,
     );
   }
 }
@@ -366,7 +369,7 @@ export function printSummary(results: TestResult[]): void {
 
   if (repeated.length > 0) {
     const mixed = repeated.filter(isMixed).length;
-    console.log(`${repeated.length} test(s) repeated, ${mixed} passed in some runs and failed in others`);
+    console.log(`Counted by run. ${repeated.length} test(s) repeated, ${mixed} passed in some runs and failed in others`);
     if (mixed > 0) console.log(STATE_NOTE);
   }
 
@@ -393,8 +396,9 @@ export function printSummary(results: TestResult[]): void {
   if (notRun.length > 0) {
     // The stop's own reason, never a cause assumed: a provider refusal stops the
     // run by the same path as the budget (design stop-the-run-when-the-provider-refuses, D3).
-    console.log(`\n${notRun.length} test(s) not run (run stopped: ${notRun[0]!.reason}):`);
-    for (const r of notRun) console.log(`  - ${named(r)}`);
+    console.log(`\n${notRun.length} ${repeated.length > 0 ? 'run' : 'test'}(s) not run (run stopped: ${notRun[0]!.reason})${repeated.length > 0 ? '' : ':'}`);
+    // Repeated, the rows above already count them, and there can be thousands.
+    for (const r of notRun) if (!r.run) console.log(`  - ${named(r)}`);
   }
 }
 
