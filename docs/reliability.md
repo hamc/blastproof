@@ -26,11 +26,13 @@ A merge gate is judged by two numbers. A **false PASS** is a test that passes on
 
 | | `gpt-6-luna` | `claude-haiku-5.5` |
 | --- | --- | --- |
-| false FAIL, correct app (70 test runs) | 0 (≤ 5.2%) | 0 (≤ 5.2%) |
-| false PASS, literal bugs (65) | 0 (≤ 5.6%) | 0 (≤ 5.6%) |
+| false FAIL, correct app (80 test runs) | 1 (1.3%, ≤ 6.7%) | 1 (1.3%, ≤ 6.7%) |
+| false PASS, literal bugs (70) | 0 (≤ 5.2%) | 0 (≤ 5.2%) |
 | false PASS, subtle bugs (40) | 0 (≤ 8.8%) | 0 (≤ 8.8%) |
 
-The bounds are 95% upper bounds: zero errors in 70 runs means "below about 5%", not "never". No run ended incomplete. Measured 2026-12-26 on 0.40.0, 5 samples, 14 tests and 21 mutants, through an OpenAI-compatible gateway.
+The bounds are 95% upper bounds: zero errors in 70 runs means "below about 5%", not "never". No run ended incomplete. Measured 2027-01-02 for 0.44.2, 5 samples, 16 tests and 22 mutants, through an OpenAI-compatible gateway.
+
+The two false FAILs. `claude-haiku-5.5` gave up on a review that loads when the list is scrolled, without scrolling; it scrolled in the other four runs. `gpt-6-luna` failed a step that our own test file had cut short: in YAML, ` #` in an unquoted step starts a comment, so `"Refund order #BP-1001"` was read as `"Refund order` ([#261](https://github.com/hamc/blastproof/issues/261)). On 0.40.0, with 14 tests and 21 mutants, both models had 0 wrong in 175.
 
 `claude-haiku-4.5`, the Anthropic default, was last measured on 0.27.0, on 8 tests and 10 mutants: 0 false FAIL in 40, 0 false PASS in 30 literal runs and in 19 subtle ones (one ended incomplete). `gpt-6-luna` had 0 wrong in 90 on the same run.
 

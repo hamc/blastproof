@@ -5,6 +5,11 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.44.2] — 2027-01-02
+
+Patch. A test could fail because the model called the right button by the text on it. Nothing else
+changes.
+
 ### Fixed
 
 - **A refused target says which name to use**
