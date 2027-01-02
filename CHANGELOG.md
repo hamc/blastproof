@@ -5,6 +5,11 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.44.0] — 2027-01-02
+
+Minor. A session that has expired, or is another user's, stops the run before the first test, however
+it was made. If you have a `verify` beside `storage_state`, `headers` or `cookies`, read "Changed".
+
 ### Added
 
 - **`auth.verify` is checked for every session**
@@ -27,6 +32,15 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 - `auth.cache` beside `storage_state`, `headers` or `cookies` used a session an earlier login journey
   had cached, in place of the one configured.
+
+### Security
+
+- A variable named only in `verify` is masked. Its value, when the page showed it, reached the model
+  provider.
+- After a login journey, a page that redirected to an undeclared origin while `verify` was judged could
+  be read by the model. The origin is now checked again before anything is sent.
+- When the page a login ended on did not open again, the error could print its whole address, with any
+  token in its query. The query is now cut.
 
 ## [0.43.2] — 2027-01-01
 
