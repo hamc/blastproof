@@ -101,6 +101,11 @@ export interface AuthSession {
    * judge-verify-for-every-session, D2).
    */
   endedOn?: string;
+  /**
+   * The origin of `base_url` at the login, kept when {@link endedOn} is a whole
+   * address: that page says nothing about an application that has moved since.
+   */
+  signedInFor?: string;
 }
 
 /** Narrow Playwright subset the authenticator needs; real objects are compatible. */
@@ -226,9 +231,10 @@ function sessionFrom(parsed: unknown): AuthSession | undefined {
   // The cache keeps fields of ours beside Playwright's (designs
   // carry-the-whole-session D5, name-the-environments-a-suite-runs-in D3,
   // sign-in-as-a-named-role D4); Playwright must not be handed them.
-  const { sessionStorage, endedOn, environment: _environment, roles: _roles, ...storageState } = parsed as StorageState & {
+  const { sessionStorage, endedOn, signedInFor, environment: _environment, roles: _roles, ...storageState } = parsed as StorageState & {
     sessionStorage?: unknown;
     endedOn?: unknown;
+    signedInFor?: unknown;
     environment?: unknown;
     roles?: unknown;
   };
@@ -236,6 +242,7 @@ function sessionFrom(parsed: unknown): AuthSession | undefined {
     storageState,
     ...(isSessionStorageSeed(sessionStorage) ? { sessionStorage } : {}),
     ...(typeof endedOn === 'string' ? { endedOn } : {}),
+    ...(typeof signedInFor === 'string' ? { signedInFor } : {}),
   };
 }
 
@@ -418,16 +425,18 @@ async function fromSteps(options: AuthenticateOptions): Promise<AuthSession> {
       const why = await whyNotSignedIn(options, session, auth.verify, endedOn);
       if (why) throw new AuthError(lostOnCapture(why));
     }
-    return { ...session, endedOn: placeOf(endedOn, baseUrl) };
+    return { ...session, ...placeOf(endedOn, baseUrl) };
   } finally {
     await context.close();
   }
 }
 
 /** Where a page is, kept so it follows `base_url` when that changes (design judge-verify-for-every-session, D2). */
-function placeOf(address: string, baseUrl: string): string {
+function placeOf(address: string, baseUrl: string): Pick<AuthSession, 'endedOn' | 'signedInFor'> {
   const { origin } = new URL(baseUrl);
-  return address.startsWith(`${origin}/`) ? address.slice(origin.length) : address;
+  return address.startsWith(`${origin}/`)
+    ? { endedOn: address.slice(origin.length) }
+    : { endedOn: address, signedInFor: origin };
 }
 
 /** The address of a page kept by {@link placeOf}. Joined, not resolved: `//host/` is a path here. */
@@ -460,12 +469,17 @@ async function whyNotSignedIn(
   const allowed = allowedOriginsFor(options.baseUrl, options.allowedOrigins);
   const takeSnapshot = snapshotterOf(options);
   const messageOf = (error: unknown) => mask.mask(error instanceof Error ? error.message : String(error));
+  // The origin alone: the address of an identity provider carries tokens.
+  const outside = (at: string): NotSignedIn => ({
+    problem: 'outside',
+    reason: `it led to ${originOf(at)}, which is outside ${describeBoundary(allowed)} and was not read`,
+  });
 
   let context: ContextLike;
   try {
     context = await browser.newContext(contextOptions(session, options.device));
   } catch (error) {
-    return { problem: 'restore', reason: messageOf(error) };
+    return { problem: 'restore', reason: withoutQueries(messageOf(error)) };
   }
   try {
     await seedContext(context, session);
@@ -473,23 +487,21 @@ async function whyNotSignedIn(
     try {
       await page.goto(address, { timeout: timeoutMs });
     } catch (error) {
-      return { problem: 'open', reason: messageOf(error) };
+      return { problem: 'open', reason: withoutQueries(messageOf(error)) };
     }
     await waitForSettled(page);
 
     let malformed = 0;
     let refused: NotSignedIn | undefined;
     for (;;) {
-      if (!isOriginAllowed(page.url(), allowed)) {
-        // The origin alone: the address of an identity provider carries tokens.
-        return {
-          problem: 'outside',
-          reason: `it led to ${originOf(page.url())}, which is outside ${describeBoundary(allowed)} and was not read`,
-        };
-      }
+      if (!isOriginAllowed(page.url(), allowed)) return outside(page.url());
       try {
         // The judge reads the page without refs (design act-on-the-element-the-model-read, D3).
-        const judgment = await brain.judge(verify, verify, withoutRefs(mask.mask(await takeSnapshot(page))));
+        const seen = withoutRefs(mask.mask(await takeSnapshot(page)));
+        // Again, before anything is sent: an application that asks its server who the
+        // user is redirects at any moment, the one the snapshot is taken in included.
+        if (!isOriginAllowed(page.url(), allowed)) return outside(page.url());
+        const judgment = await brain.judge(verify, verify, seen);
         if (judgment.pass) return undefined;
         const again = refused !== undefined;
         refused = { problem: 'verify', reason: mask.mask(judgment.reason) };
@@ -507,6 +519,15 @@ async function whyNotSignedIn(
   } finally {
     await context.close();
   }
+}
+
+/**
+ * The first line of a browser's error, its addresses cut at the query: one where a
+ * login ended, or was sent on, can carry a token, and no mask knows it. Called on
+ * text already masked.
+ */
+function withoutQueries(message: string): string {
+  return message.split('\n')[0]!.replace(/(\bhttps?:\/\/[^\s?#]*)[?#]\S*/gi, '$1');
 }
 
 function originOf(address: string): string {
@@ -551,6 +572,9 @@ async function checkGiven(options: AuthenticateOptions, session: AuthSession, fr
   const address = at ? addressOf(at, options.baseUrl) : options.baseUrl;
   const why = await whyNotSignedIn(options, session, verify, address);
   if (!why) return session;
+  if (why.problem === 'restore') {
+    throw new AuthError(`The session from auth ${from} cannot be used: ${clauseFor(why, address)}\nNo test was run.`);
+  }
   throw new AuthError(
     `The session from auth ${from} does not satisfy verify: ${clauseFor(why, at ?? address)}\n` +
       "The session may have expired or be another user's. If it is good and another page shows what verify names, " +
@@ -568,6 +592,10 @@ async function whyStale(options: AuthenticateOptions, cached: AuthSession): Prom
   const { verify } = options.auth;
   if (!verify) return undefined;
   if (cached.endedOn === undefined) return 'it does not say which page to verify it on';
+  const { origin } = new URL(options.baseUrl);
+  if (!cached.endedOn.startsWith('/') && cached.signedInFor !== origin) {
+    return `it was not captured for ${origin}`;
+  }
   try {
     const why = await whyNotSignedIn(options, cached, verify, addressOf(cached.endedOn, options.baseUrl));
     // The path alone: where a login ended can carry a token in its query.
@@ -616,6 +644,7 @@ async function writeCached({ cwd, environment, role }: AuthenticateOptions, sess
     ...session.storageState,
     ...(session.sessionStorage ? { sessionStorage: session.sessionStorage } : {}),
     ...(session.endedOn !== undefined ? { endedOn: session.endedOn } : {}),
+    ...(session.signedInFor !== undefined ? { signedInFor: session.signedInFor } : {}),
   };
   const before = await readCache(cwd, environment);
   const roles = cachedRoles(before);

@@ -1,5 +1,40 @@
 ## MODIFIED Requirements
 
+### Requirement: Authenticate once per run
+Authentication SHALL be performed at most once per run for each session its tests need, the default one or a named role's, before the first test. Each session SHALL seed the contexts of the tests that ask for it, and the default one SHALL seed every planner page load.
+
+It SHALL be performed only when the run can use it: when every test in the **selected** set declares `auth: false`, the system SHALL NOT authenticate, SHALL NOT establish a session, and SHALL NOT read the configured `storage_state`. This applies to every strategy, not only `auth.steps` — a session file that cannot be read SHALL NOT abort a run in which nothing would have read it.
+
+The selected set is the one the run will execute, after filters and after `--impacted` selection. `plan` has no such set and SHALL authenticate whenever `auth` configures a default session, because any route it drafts for may require it.
+
+#### Scenario: One login for many tests
+- **WHEN** a run executes five authenticated tests
+- **THEN** the login journey is executed once
+
+#### Scenario: A selection that opted out logs in not at all
+- **WHEN** every selected test declares `auth: false`
+- **THEN** no login is performed and no session is established
+
+#### Scenario: One authenticated test is enough
+- **WHEN** a selection contains one test that wants the session and several that declare `auth: false`
+- **THEN** the login journey is executed once, as it would be for a fully authenticated selection
+
+#### Scenario: An unread storage state cannot fail the run
+- **WHEN** `auth.storage_state` names a file that cannot be read and every selected test declares `auth: false`
+- **THEN** the run proceeds and exits on its own result, rather than exiting 2 over a file nothing would have opened
+
+#### Scenario: A needed storage state still fails the run
+- **WHEN** `auth.storage_state` names a file that cannot be read and a selected test wants the session
+- **THEN** the CLI exits with code 2 and an error naming the path, as before
+
+#### Scenario: Verification follows the login
+- **WHEN** `auth.verify` is configured and no selected test wants the session
+- **THEN** nothing is verified, because no session was established
+
+#### Scenario: Planner reaches authenticated pages
+- **WHEN** a draft is generated for a route that requires a session
+- **THEN** the page is loaded with the authenticated session rather than snapshotting the login wall
+
 ### Requirement: Verification
 When a recipe has a `verify`, the system SHALL check that expectation before any test runs, whichever strategy the recipe uses, and SHALL treat a negative result as an authentication failure, save for a cached session, which is replaced. After a login journey it SHALL be judged on the page the journey ended on.
 
@@ -42,6 +77,10 @@ When `auth.verify` is configured, the system SHALL judge it in a new context see
 - **WHEN** the page opened with the session redirects to an origin that is not allowed
 - **THEN** its content reaches no model, and the reason names the origin and nothing else of the address
 
+#### Scenario: A secret the verification names
+- **WHEN** `verify` names `{{env.ADMIN_EMAIL}}` beside any strategy, and the page shows its value
+- **THEN** the model reads the label in both, and never the value
+
 #### Scenario: A page with nothing to judge
 - **WHEN** a recipe has `verify_at` with no `verify`, or beside `steps`
 - **THEN** the CLI exits with code 2 and an error saying where `verify_at` applies
@@ -63,7 +102,7 @@ The system SHALL re-authenticate on every run unless `auth.cache` is enabled on 
 
 #### Scenario: The application moved to another address
 - **WHEN** a session was cached with one `base_url` and the next run uses another
-- **THEN** `verify` is judged on the new one
+- **THEN** `verify` is judged on the new one, or, when the login ended on another origin, the system signs in again
 
 #### Scenario: A stop while a cached session is checked
 - **WHEN** the run's budget ends during that judgment

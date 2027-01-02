@@ -926,6 +926,8 @@ describe('verify, for every session (judge-verify-for-every-session)', () => {
   /** Contexts as created, each page landing where `land` sends the address it opens. */
   function visitingBrowser(land: (url: string) => string = (url) => url, refuse: Partial<Record<'restore' | 'open', string>> = {}) {
     const contexts: { options: Record<string, unknown>; visited: string[]; closed: boolean }[] = [];
+    /** What a test needs to change or count under a page already open. */
+    const live = { go: (_url: string) => {}, settles: 0 };
     const browser: BrowserLike = {
       async newContext(options = {}) {
         const seeded = Object.keys(options).length > 0;
@@ -933,6 +935,9 @@ describe('verify, for every session (judge-verify-for-every-session)', () => {
         const record = { options, visited: [] as string[], closed: false };
         contexts.push(record);
         let current = 'about:blank';
+        live.go = (url) => {
+          current = url;
+        };
         return {
           async newPage() {
             return {
@@ -943,7 +948,9 @@ describe('verify, for every session (judge-verify-for-every-session)', () => {
                 current = seeded ? land(url) : `${BASE}/account?welcome=1`;
               },
               url: () => current,
-              waitForLoadState: async () => {},
+              waitForLoadState: async () => {
+                live.settles++;
+              },
               keyboard: { press: async () => {} },
               screenshot: async () => undefined,
               evaluate: fakeEvaluate(),
@@ -957,7 +964,7 @@ describe('verify, for every session (judge-verify-for-every-session)', () => {
         };
       },
     };
-    return { browser, contexts };
+    return { browser, contexts, live };
   }
 
   /** Answers the judgments in order, a string being a malformed one; drives a journey like `stubBrain`. */
@@ -1023,10 +1030,44 @@ describe('verify, for every session (judge-verify-for-every-session)', () => {
       expect(contexts[0]!.closed).toBe(true);
     });
 
-    it('looks once more before failing, so a page still rendering passes', async () => {
+    it('looks once more before failing, on a page settled again, so one still rendering passes', async () => {
+      const { browser, live } = visitingBrowser();
+      const settledAt: number[] = [];
       const { brain, judged } = judging([false, true]);
-      await authenticate(options({ ...headers, verify: 'signed in' }, brain, visitingBrowser().browser));
-      expect(judged).toHaveLength(2);
+      const snapshot = async () => {
+        settledAt.push(live.settles);
+        return '- heading "Welcome" [ref=e1]';
+      };
+      await authenticate({ ...options({ ...headers, verify: 'signed in' }, brain, browser), snapshot, device: 'Pixel 7' });
+      expect(judged).toEqual(['- heading "Welcome"', '- heading "Welcome"']);
+      expect(settledAt).toEqual([1, 2]);
+    });
+
+    it('is judged on the run\'s device', async () => {
+      const { browser, contexts } = visitingBrowser();
+      await authenticate({ ...options({ ...headers, verify: 'signed in' }, judging([true]).brain, browser), device: 'Pixel 7' });
+      expect(contexts[0]!.options).toMatchObject({ isMobile: true });
+    });
+
+    it('asks as often as max_retries_per_step says', async () => {
+      const { brain, judged } = judging(['bad', 'bad']);
+      await failure(authenticate({ ...options({ ...headers, verify: 'signed in' }, brain, visitingBrowser().browser), maxRetries: 1 }));
+      expect(judged).toHaveLength(1);
+    });
+
+    it('masks the reason of a refusal', async () => {
+      const brain: AgentBrain = { ...stubBrain(), judge: async () => ({ pass: false, reason: 'saw super-secret-token' }) };
+      const error = await failure(authenticate(options({ ...headers, verify: 'signed in' }, brain, visitingBrowser().browser)));
+      expect(error!.message).toContain('saw [redacted BLASTPROOF_AUTH_TOKEN]');
+    });
+
+    it('says a session that cannot be restored is unusable, not expired', async () => {
+      await writeFile(path.join(dir, 'state.json'), JSON.stringify(CAPTURED));
+      const { browser } = visitingBrowser(undefined, { restore: 'Cookie should have a url' });
+      const auth = { storage_state: 'state.json', verify: 'signed in', cache: false };
+      const error = await failure(authenticate(options(auth, judging([]).brain, browser)));
+      expect(error!.message).toContain('cannot be used: it cannot be restored into a browser context: Cookie should have a url');
+      expect(error!.message).not.toContain('expired');
     });
 
     it.each([
@@ -1052,6 +1093,29 @@ describe('verify, for every session (judge-verify-for-every-session)', () => {
       expect(error).toBeInstanceOf(AuthError);
       expect(error!.message).toContain('it led to https://login.example.com, which is outside http://localhost:4173');
       expect(error!.message).not.toContain('tok-1');
+
+      // Gone while the snapshot was taken, and between the two looks.
+      const during = visitingBrowser();
+      const late = judging([true]);
+      const snapshot = async () => {
+        during.live.go('https://login.example.com/');
+        return '- text: signed in';
+      };
+      expect(await failure(authenticate({ ...options(auth, late.brain, during.browser), snapshot }))).toBeInstanceOf(AuthError);
+      expect(late.judged).toEqual([]);
+
+      const between = visitingBrowser();
+      let looks = 0;
+      const refusing: AgentBrain = {
+        ...stubBrain(),
+        judge: async () => {
+          between.live.go('https://login.example.com/');
+          return { pass: false, reason: 'loading' };
+        },
+      };
+      const counted = async () => `- text: ${++looks}`;
+      await failure(authenticate({ ...options(auth, refusing, between.browser), snapshot: counted }));
+      expect(looks).toBe(1);
 
       const declared = { ...options(auth, judging([true]).brain, browser), allowedOrigins: ['https://login.example.com'] };
       await authenticate(declared);
@@ -1126,14 +1190,33 @@ describe('verify, for every session (judge-verify-for-every-session)', () => {
     });
 
     it('keeps a page on another allowed origin whole', async () => {
-      await writeFile(file(), JSON.stringify({ ...CAPTURED, endedOn: 'https://app.example.com/home' }));
-      const { contexts } = await run([true], { allowedOrigins: ['https://app.example.com'] });
+      const kept = { ...CAPTURED, endedOn: 'https://app.example.com/home', signedInFor: BASE };
+      await writeFile(file(), JSON.stringify(kept));
+      const allowedOrigins = ['https://app.example.com'];
+      const { contexts } = await run([true], { allowedOrigins });
       expect(contexts[0]!.visited).toEqual(['https://app.example.com/home']);
+      // Playwright is handed nothing of ours.
+      expect(contexts[0]!.options).toEqual({ storageState: CAPTURED });
+
+      // That page says nothing about an application that has moved.
+      const moved = await run([true, true], { allowedOrigins: [BASE], baseUrl: 'http://localhost:5000' });
+      expect(moved.error).toBeUndefined();
+      expect([moved.logins, moved.stale]).toEqual([1, ['it was not captured for http://localhost:5000']]);
+      // That login ended on BASE, another origin for this run: kept whole, with whose it was.
+      expect(JSON.parse(await readFile(file(), 'utf8'))).toEqual({
+        ...CAPTURED,
+        endedOn: `${BASE}/account?welcome=1`,
+        signedInFor: 'http://localhost:5000',
+      });
     });
 
     it.each([
       ['does not restore', { restore: 'bad state' }, 'it cannot be restored into a browser context: bad state'],
-      ['does not open its page', { open: 'refused' }, '/account did not open with it: refused'],
+      [
+        'does not open its page',
+        { open: 'page.goto: ERR_X at http://localhost:4173/account?welcome=tok-1#tok-2\nCall log:\n  - http://a/?tok-3' },
+        '/account did not open with it: page.goto: ERR_X at http://localhost:4173/account',
+      ],
     ])('signs in again when it %s', async (_name, refuse, why) => {
       const { stale, logins } = await run([true], {}, visitingBrowser(undefined, refuse));
       expect(stale).toEqual([why]);

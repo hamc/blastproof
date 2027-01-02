@@ -202,6 +202,7 @@ export function registerAuth(mask: SecretsMask, config: BlastproofConfig, needed
       ...(recipe.steps ?? []),
       ...Object.values(recipe.headers ?? {}),
       ...(recipe.cookies ?? []).map((cookie) => cookie.value),
+      ...(recipe.verify !== undefined ? [recipe.verify] : []),
     ];
     try {
       for (const text of texts) mustSignIn.has(recipe) ? mask.registerFrom(text) : mask.registerSetFrom(text);

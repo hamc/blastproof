@@ -143,7 +143,21 @@ describe('runCommand authentication', () => {
     );
     expect(await runCommand({ cwd: dir, tags: [], environment: 'staging' })).toBe(EXIT_OK);
     const cached = await readFile(path.join(dir, '.blastproof', '.auth-state.json'), 'utf8');
-    expect(JSON.parse(cached)).toEqual({ ...CAPTURED, endedOn: 'http://localhost:4173/', environment: 'staging' });
+    expect(JSON.parse(cached)).toEqual({
+      ...CAPTURED,
+      // The double's page is always there, another origin than this environment's.
+      endedOn: 'http://localhost:4173/',
+      signedInFor: 'https://staging.example.com',
+      environment: 'staging',
+    });
+  });
+
+  it('says why a cached session was dropped, and signs in again', async () => {
+    await writeProject({ 'a.yaml': AUTHED });
+    await writeFile(path.join(dir, '.blastproof', 'config.yaml'), `${AUTH_CONFIG}  cache: true\n  verify: signed in\n`);
+    await writeFile(path.join(dir, '.blastproof', '.auth-state.json'), JSON.stringify(CAPTURED));
+    await runCommand({ cwd: dir, tags: [] });
+    expect(out()).toContain('The cached session was not used: it does not say which page to verify it on. Signing in again.');
   });
 
   it('gives an auth: false test an empty context', async () => {
@@ -516,6 +530,19 @@ auth:
       expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
       const { mask } = executeTestMock.mock.calls.at(-1)![2] as { mask: (text: string) => string };
       expect(mask('saw desk-pass-1')).toBe('saw [redacted BLASTPROOF_T_SUPPORT]');
+    });
+
+    it('masks a variable only verify names, and stops when it is not set', async () => {
+      const config = ROLES_CONFIG.replace('X-Role: admin }', 'X-Role: admin }\n      verify: the page shows {{env.BLASTPROOF_T_ADMIN}}');
+      await write({ 'a.yaml': AUTHED }, config);
+      process.env.BLASTPROOF_T_ADMIN = 'boss@corp.dev';
+      expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
+      const { mask } = executeTestMock.mock.calls.at(-1)![2] as { mask: (text: string) => string };
+      expect(mask('Hello boss@corp.dev')).toBe('Hello [redacted BLASTPROOF_T_ADMIN]');
+
+      delete process.env.BLASTPROOF_T_ADMIN;
+      await write({ 'a.yaml': as('admin') }, config);
+      await expect(runCommand({ cwd: dir, tags: [] })).rejects.toThrow(/^role "admin": Environment variable BLASTPROOF_T_ADMIN/);
     });
 
     it('needs a role\'s variables only when the role is needed, and then names it', async () => {
