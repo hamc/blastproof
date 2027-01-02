@@ -3,6 +3,7 @@ import {
   maskSecrets,
   MissingEnvError,
   labelledVariables,
+  piecesOf,
   placeholdersAsLabels,
   referencedEnvVars,
   SecretsMask,
@@ -330,5 +331,65 @@ describe('SecretsMask', () => {
 
     mask.registerFrom('fill the promo code with {{env.PROBE_SECRET}}', { PROBE_SECRET: 'HUNTER2' });
     expect(mask.isEmpty()).toBe(false);
+  });
+});
+
+describe('a long secret (find-a-long-secret-in-pieces)', () => {
+  const json = (n: number) => `{"k":"it's 100%/\\é=","n":1},`.repeat(n);
+  const masked = (value: string, text: string) => {
+    const mask = new SecretsMask();
+    mask.add(value, 'BIG');
+    return { text: mask.mask(text), near: mask.nearMissedVariables() };
+  };
+  const as: [string, (value: string) => string][] = [
+    ['as it is', (value) => value],
+    ['escaped', (value) => value.replace(/["\\]/g, '\\$&')],
+    ['escaped, in a quoted line', (value) => value.replace(/["\\]/g, '\\$&').replace(/'/g, "''")],
+    ['in an address', (value) => encodeURIComponent(value)],
+    ['in a form', (value) => new URLSearchParams({ v: value }).toString().slice(2)],
+  ];
+
+  // One pattern for the whole value threw here, and its message held the value.
+  it.each(as)('is masked whole at 50 KB: %s', (_name, print) => {
+    const value = `${json(2000)}end`;
+    expect(masked(value, `a ${print(value)} b ${print(value)} c`)).toEqual({ text: 'a [redacted BIG] b [redacted BIG] c', near: [] });
+  });
+
+  it('is masked when it is only letters and digits, and when a longer one holds it', () => {
+    const key = 'aB3xYz9q'.repeat(6000);
+    expect(masked(key, `x ${key}.`).text).toBe('x [redacted BIG].');
+    const mask = new SecretsMask();
+    mask.add(key, 'KEY');
+    mask.add(`${key}-2`, 'KEY2');
+    expect(mask.mask(`${key}-2 ${key}`)).toBe('[redacted KEY2] [redacted KEY]');
+  });
+
+  it('is found in another case or spacing, and reported as such', () => {
+    const value = `${json(100)}end`;
+    expect(masked(value, value.toUpperCase().replaceAll(' ', '\n  '))).toEqual({ text: '[redacted BIG]', near: ['BIG'] });
+  });
+
+  it('is not found where only its beginning is, and is found just after that', () => {
+    const value = `${'ab'.repeat(400)}c`;
+    expect(masked(value, 'ab'.repeat(500)).text).toBe('ab'.repeat(500));
+    expect(masked(value, `ababab${value}`).text).toBe('ababab[redacted BIG]');
+  });
+
+  it('is cut where a piece has one end only', () => {
+    const value = `${'x'.repeat(497)}%2525a${'y'.repeat(490)}    z`;
+    const pieces = piecesOf(value);
+    expect(pieces.join('')).toBe(value);
+    expect(pieces.map((piece) => piece.length)).toEqual([503, 495]);
+    for (const text of [value, encodeURIComponent(value)]) expect(masked(value, text).text).toBe('[redacted BIG]');
+    const spaced = `${'x'.repeat(498)}    z`;
+    expect(piecesOf(spaced)).toEqual([`${'x'.repeat(498)}    `, 'z']);
+    expect(masked(spaced, `${'x'.repeat(498)} z`).text).toBe('[redacted BIG]');
+  });
+
+  it('never prints a value it cannot look for', () => {
+    const value = `%${'25'.repeat(20_000)}`;
+    const mask = new SecretsMask();
+    mask.add(value, 'ODD');
+    expect(() => mask.mask('a page')).toThrow(/^The value of \[redacted ODD\] cannot be masked: it is too long for its characters\. Use a shorter one\.$/);
   });
 });
