@@ -7,6 +7,7 @@ import { ReportError, fsReason } from './errors.js';
 import { type SkippedCase } from './junit.js';
 import type { RunWarning } from './warnings.js';
 import { attempts } from './recovered.js';
+import { isMixed, repeatedCounts, repeatedLabel, repeatedTests, runTag, STATE_NOTE } from './repeated.js';
 
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -107,7 +108,7 @@ th { color:var(--muted); font-weight:600; }
 td.num { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .tag { font-weight:700; font-size:.78rem; letter-spacing:.03em; }
 .tag.pass { color:var(--pass); } .tag.fail { color:var(--fail); }
-.tag.skip { color:var(--muted); }
+.tag.skip { color:var(--muted); } .tag.mixed { color:var(--warn); }
 details { border:1px solid var(--line); border-radius:10px; padding:.75rem 1rem;
   margin-bottom:.75rem; background:var(--card); }
 details > summary { cursor:pointer; font-weight:600; }
@@ -170,6 +171,7 @@ async function renderTest(
   const label = failed ? 'FAIL' : notRun ? 'NOT RUN' : 'PASS';
   const file = cwd ? path.relative(cwd, result.file) : result.file;
   const device =
+    (result.run ? ` · ${runTag(result)}` : '') +
     (result.role ? ` · as ${escapeHtml(result.role)}` : '') + (result.device ? ` · ${escapeHtml(result.device)}` : '');
   const parts = [
     `    <details${failed || notRun ? ' open' : ''}>`,
@@ -272,11 +274,30 @@ export async function renderHtml(
       const time = r.status === 'not-run' ? '—' : seconds(r.durationMs);
       return (
         `      <tr><td><span class="tag ${tagClass}">${label}</span></td>` +
-        `<td>${escapeHtml(r.priority)}</td><td>${escapeHtml(r.summary)}</td>` +
+        `<td>${escapeHtml(r.priority)}</td><td>${escapeHtml(r.summary)}${r.run ? ` <span class="note">${runTag(r)}</span>` : ''}</td>` +
         `<td>${escapeHtml(file)}</td><td class="num">${time}</td></tr>`
       );
     })
     .join('\n');
+
+  // Before the runs one by one: with `--repeat`, how each test did over all of
+  // its runs is the answer, and the runs are its evidence (design run-a-test-n-times, D3).
+  const repeated = repeatedTests(results);
+  const repeatedClass = { PASS: 'pass', FAIL: 'fail', MIXED: 'mixed', 'NOT RUN': 'skip' } as const;
+  const repeatedSection =
+    repeated.length === 0
+      ? ''
+      : '  <table>\n    <thead><tr><th>Status</th><th>Priority</th><th>Test</th><th>Runs</th><th class="num">Mean time</th></tr></thead>\n    <tbody>\n' +
+        repeated
+          .map((t) => {
+            const label = repeatedLabel(t);
+            return (
+              `      <tr><td><span class="tag ${repeatedClass[label]}">${label}</span></td><td>${escapeHtml(t.priority)}</td>` +
+              `<td>${escapeHtml(t.summary)}</td><td>${repeatedCounts(t)}</td><td class="num">${label === 'NOT RUN' ? '—' : seconds(t.meanMs)}</td></tr>`
+            );
+          })
+          .join('\n') +
+        `\n    </tbody>\n  </table>\n${repeated.some(isMixed) ? `  <p class="note">${escapeHtml(STATE_NOTE)}</p>\n` : ''}\n`;
 
   const skippedRows = skipped
     .map((s) => {
@@ -312,7 +333,7 @@ ${banner}  <section class="score">
     }${skipped.length > 0 ? ` · ${skipped.length} skipped` : ''}</span>
   </section>
 
-${warningsSection}  <table>
+${warningsSection}${repeatedSection}  <table>
     <thead><tr><th>Status</th><th>Priority</th><th>Test</th><th>File</th><th class="num">Time</th></tr></thead>
     <tbody>
 ${rows}${rows && skippedRows ? '\n' : ''}${skippedRows}

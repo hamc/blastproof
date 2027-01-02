@@ -5,6 +5,7 @@ import type { TestResult } from '../runner/executor.js';
 import { ReportError, fsReason } from './errors.js';
 import { type RunWarning, warningText } from './warnings.js';
 import { recoveredCount, recoveredLines } from './recovered.js';
+import { isMixed, repeatedTests, runTag } from './repeated.js';
 
 const ESCAPES: Record<string, string> = {
   '&': '&amp;',
@@ -77,6 +78,21 @@ function replayProperties(results: TestResult[]): string[] {
   ];
 }
 
+/** Under `--repeat`, how many times each test ran and how many went both ways. */
+function repeatProperties(results: TestResult[]): string[] {
+  const of = results.find((result) => result.run)?.run?.of;
+  if (of === undefined) return [];
+  return [
+    `    <property name="repeat" value="${of}"/>`,
+    `    <property name="mixed_tests" value="${repeatedTests(results).filter(isMixed).length}"/>`,
+  ];
+}
+
+/** A case's name, told apart from the same test's other runs. */
+function caseName(result: TestResult): string {
+  return result.run ? `${result.summary} (${runTag(result)})` : result.summary;
+}
+
 export function renderJUnit(
   results: TestResult[],
   skipped: SkippedCase[],
@@ -112,6 +128,7 @@ export function renderJUnit(
     // Emitted as 0 too (design D2): unlike a token count nobody reported, 0 is
     // a true claim here, that the run printed no warning.
     ...replayProperties(results),
+    ...repeatProperties(results),
     // Always, as `warnings` (design show-a-step-that-recovered, D3): 0 is a
     // true claim.
     `    <property name="recovered_steps" value="${recoveredCount(results)}"/>`,
@@ -122,13 +139,13 @@ export function renderJUnit(
   for (const result of results) {
     if (result.status === 'not-run') {
       lines.push(
-        `  <testcase classname="${escapeXml(relative(result.file))}" name="${escapeXml(result.summary)}" time="0.000">`,
+        `  <testcase classname="${escapeXml(relative(result.file))}" name="${escapeXml(caseName(result))}" time="0.000">`,
         `    <skipped message="${escapeXml(result.reason ?? 'not run: the run stopped before this test executed')}"/>`,
         '  </testcase>',
       );
       continue;
     }
-    const open = `  <testcase classname="${escapeXml(relative(result.file))}" name="${escapeXml(result.summary)}" time="${seconds(result.durationMs)}"`;
+    const open = `  <testcase classname="${escapeXml(relative(result.file))}" name="${escapeXml(caseName(result))}" time="${seconds(result.durationMs)}"`;
     if (result.status === 'passed') {
       // A recovered step is said where CI viewers show it (design D3).
       const recovered = recoveredLines(result);

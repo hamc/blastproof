@@ -33,6 +33,15 @@ import { renderJUnit, writeJUnit, type SkippedCase } from '../report/junit.js';
 import { jsonTarget, newRecord, refuse, reported, type RunRecord } from '../report/json.js';
 import { printUncommitted, unclassifiedUncommitted } from '../report/uncommitted.js';
 import { recoveredLines } from '../report/recovered.js';
+import {
+  isMixed,
+  repeatedCounts,
+  repeatedLabel,
+  repeatedTests,
+  runTag,
+  STATE_NOTE,
+  type RepeatedTest,
+} from '../report/repeated.js';
 import { emitWarning, hiddenDialogWarning, hiddenFrameWarning, type RunWarning } from '../report/warnings.js';
 import { computeScore, formatIncompleteLine, scoreOf, formatScoreLine, formatSpendLine } from '../report/score.js';
 import type { PageLike } from '../runner/actions.js';
@@ -106,6 +115,11 @@ export interface RunOptions extends TestFilters, BudgetFlags {
   url?: string;
   /** Runs in this named environment of the config (`--environment`). */
   environment?: string;
+  /**
+   * Run each selected test this many times on the same code, and say how each
+   * did over all of them (design run-a-test-n-times). 1 is an ordinary run.
+   */
+  repeat?: number;
   /** Print the selection plan and exit without launching a browser or calling the LLM. */
   dryRun?: boolean;
   /**
@@ -241,14 +255,21 @@ function resolveSecretsAndSteps(test: TestFile): { test: TestFile } {
   return { test };
 }
 
+/** One execution of a test: its only one, or one of `--repeat`'s (design run-a-test-n-times, D1). */
+interface PlannedRun {
+  test: TestFile;
+  run?: { number: number; of: number };
+}
+
 /**
  * Records tests the run stopped before they executed — its budget or deadline,
  * or a provider refusing to answer (design D3, spec run-budget): a distinct
  * `not-run` status, never `failed` — neither says anything about the application
  * under test.
  */
-function notRunResults(tests: TestFile[], reason: string): TestResult[] {
-  return tests.map((test) => ({
+function notRunResults(tests: PlannedRun[], reason: string): TestResult[] {
+  return tests.map(({ test, run }) => ({
+    ...(run ? { run } : {}),
     file: test.path,
     summary: test.summary,
     priority: test.priority,
@@ -296,7 +317,24 @@ function statusLabel(status: TestResult['status']): string {
   return 'NOT RUN';
 }
 
+/** The summary of a run under `--repeat`: one row a test, then what its failed runs said. */
+function printRepeatedRows(repeated: RepeatedTest[], once: TestResult[]): void {
+  const rows = [
+    ...once.map((r) => ({ label: statusLabel(r.status), counts: '', priority: r.priority, summary: r.summary, ms: r.durationMs })),
+    ...repeated.map((t) => ({ label: repeatedLabel(t), counts: repeatedCounts(t), priority: t.priority, summary: t.summary, ms: t.meanMs })),
+  ];
+  const width = (key: 'label' | 'counts' | 'summary') => Math.max(...rows.map((row) => row[key].length));
+  for (const row of rows) {
+    console.log(
+      `${row.label.padEnd(width('label'))}  ${row.counts.padEnd(width('counts'))}  ${row.priority}  ` +
+        `${row.summary.padEnd(width('summary'))}  ${(row.ms / 1000).toFixed(1)}s${row.counts === '' ? '' : ' on average'}`,
+    );
+  }
+}
+
 export function printSummary(results: TestResult[]): void {
+  const repeated = repeatedTests(results);
+  const named = (r: TestResult): string => `${r.summary}${r.run ? `, ${runTag(r)}` : ''} (${r.file})`;
   const passed = results.filter((r) => r.status === 'passed');
   const failed = results.filter((r) => r.status === 'failed');
   const notRun = results.filter((r) => r.status === 'not-run');
@@ -311,7 +349,8 @@ export function printSummary(results: TestResult[]): void {
   const width = (key: keyof (typeof rows)[number]) =>
     Math.max(key.length, ...rows.map((r) => String(r[key]).length));
   const [ws, wp, wsum, wd] = [width('status'), width('priority'), width('summary'), width('duration')];
-  for (const row of rows) {
+  if (repeated.length > 0) printRepeatedRows(repeated, results.filter((r) => !r.run));
+  else for (const row of rows) {
     console.log(
       `${row.status.padEnd(ws)}  ${row.priority.padEnd(wp)}  ${row.summary.padEnd(wsum)}  ${row.duration.padStart(wd)}`,
     );
@@ -325,8 +364,14 @@ export function printSummary(results: TestResult[]): void {
       : `${passed.length} passed, ${failed.length} failed, ${results.length} total`,
   );
 
+  if (repeated.length > 0) {
+    const mixed = repeated.filter(isMixed).length;
+    console.log(`${repeated.length} test(s) repeated, ${mixed} passed in some runs and failed in others`);
+    if (mixed > 0) console.log(STATE_NOTE);
+  }
+
   for (const r of failed) {
-    console.log(`\nX ${r.summary} (${r.file})`);
+    console.log(`\nX ${named(r)}`);
     if (r.failedStep) console.log(`  failing step: ${r.failedStep}`);
     if (r.reason) console.log(`  reason: ${r.reason}`);
     if (r.browserReported) {
@@ -341,7 +386,7 @@ export function printSummary(results: TestResult[]): void {
   for (const r of passed) {
     const lines = recoveredLines(r);
     if (lines.length === 0) continue;
-    console.log(`\n~ ${r.summary} (${r.file})`);
+    console.log(`\n~ ${named(r)}`);
     for (const line of lines) console.log(`  ${line}`);
   }
 
@@ -349,7 +394,7 @@ export function printSummary(results: TestResult[]): void {
     // The stop's own reason, never a cause assumed: a provider refusal stops the
     // run by the same path as the budget (design stop-the-run-when-the-provider-refuses, D3).
     console.log(`\n${notRun.length} test(s) not run (run stopped: ${notRun[0]!.reason}):`);
-    for (const r of notRun) console.log(`  - ${r.summary} (${r.file})`);
+    for (const r of notRun) console.log(`  - ${named(r)}`);
   }
 }
 
@@ -797,8 +842,9 @@ function printDryRun(
   selected: TestFile[],
   config: BlastproofConfig,
   cwd: string,
+  repeat: number,
 ): number {
-  console.log(`\nDry run: ${selected.length} test(s) selected, ${describeRunTarget(config)}`);
+  console.log(`\nDry run: ${selected.length} test(s) selected,${repeat > 1 ? ` ${repeat} runs each,` : ''} ${describeRunTarget(config)}`);
   for (const test of selected) {
     console.log(`  ${test.summary} [${test.priority}]${roleTag(test)}${deviceTag(test, config)} (${path.relative(cwd, test.path)})`);
   }
@@ -837,7 +883,8 @@ function printDryRun(
     );
   const ceiling =
     estimateMaxModelCalls(
-      [...selected, ...logins.map((recipe) => ({ steps: recipe.steps! }))],
+      // The login is made once, however many times the tests run.
+      [...Array.from({ length: repeat }, () => selected).flat(), ...logins.map((recipe) => ({ steps: recipe.steps! }))],
       DEFAULT_MAX_ITERATIONS_PER_STEP,
       config.max_retries_per_step,
       judgeCalls,
@@ -1028,6 +1075,8 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
         uncoveredRoutes: [],
       };
   const selected = selection.selected;
+  const repeat = options.repeat ?? 1;
+  if (repeat > 1) record.repeat = repeat;
 
   if (impact) {
     printImpactReport(impact, selection, changedFiles.length, base, options.cwd);
@@ -1046,7 +1095,7 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
   }
 
   if (options.dryRun) {
-    record.maxModelCalls = printDryRun(selected, config, options.cwd);
+    record.maxModelCalls = printDryRun(selected, config, options.cwd, repeat);
     record.selected = selected.map(({ path: file, summary, priority, tags }) => ({ file, summary, priority, tags }));
     // A dry run is a pre-flight; reporting a clean plan while a file in the suite
     // cannot be parsed would bless a run that is about to fail and drop the score.
@@ -1107,6 +1156,21 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
     console.log(
       `First judge (experimental): ${firstJudgeLog.model}, passing at p(yes) >= ${firstJudgeLog.threshold}; ` +
         `its decisions are kept in ${path.relative(options.cwd, firstJudgeLogPath(sessionDir))}`,
+    );
+  }
+
+  // The whole selection, then the whole selection again: each round is the run a
+  // plain `blastproof run` would be, and with concurrency no test meets itself
+  // unless the suite alone would (design run-a-test-n-times, D2).
+  const rounds: PlannedRun[][] = Array.from({ length: repeat }, (_, i) =>
+    selected.map((test) => (repeat > 1 ? { test, run: { number: i + 1, of: repeat } } : { test })),
+  );
+  // Replayed, a run repeats the saved path and says nothing of the model's, so
+  // only the flag turns it on here (D6).
+  const replay = options.replay ?? (repeat > 1 ? false : config.replay);
+  if (repeat > 1) {
+    console.log(
+      `Each test runs ${repeat} times.${config.replay && !replay ? ' Replay is off while repeating; --replay turns it on.' : ''}`,
     );
   }
 
@@ -1204,7 +1268,7 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
     if (incomplete) {
       // The run was stopped during login: no selected test ever got
       // to start, so every one of them is not run (design D3).
-      results.push(...notRunResults(selected, incomplete.message));
+      results.push(...notRunResults(rounds.flat(), incomplete.message));
     } else {
       const concurrency = options.concurrency ?? config.concurrency;
       // Serial runs stream, concurrent runs buffer (design tests-in-parallel,
@@ -1220,13 +1284,13 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
       // shape of defect this codebase keeps producing.
       let stoppedBy: RunStoppedError | undefined;
 
-      const outcomes = await runWithConcurrency(selected, concurrency, async (test, index) => {
+      const execute = async ({ test, run }: PlannedRun, index: number) => {
         if (stoppedBy) return { index, stopped: stoppedBy };
         const lines: string[] = [];
         // The header belongs to the block, not to the moment the test starts:
         // printed on start, a concurrent run would separate every header from
         // the transcript it introduces (design D2, task 3.3).
-        const header = `\n> ${test.summary} [${test.priority}]${roleTag(test)}${deviceTag(test, config)} (${path.relative(options.cwd, test.path)})`;
+        const header = `\n> ${test.summary} [${test.priority}]${roleTag(test)}${deviceTag(test, config)} (${path.relative(options.cwd, test.path)})${run ? ` ${runTag({ run })}` : ''}`;
         const write: LineSink = streaming ? console.log : (line) => lines.push(line);
         if (streaming) console.log(header);
         else lines.push(header);
@@ -1243,18 +1307,19 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
             browser,
             test,
             config,
-            sessionDir,
+            // A directory a run, or each failure's screenshot replaces the last one's.
+            run ? path.join(sessionDir, `run-${run.number}`) : sessionDir,
             sessions,
             runMask,
             budget,
             write,
             onHiddenFrame,
             onHiddenDialog,
-            firstJudgeFor(path.relative(options.cwd, test.path)),
-            (options.replay ?? config.replay) ? options.cwd : undefined,
+            firstJudgeFor(`${path.relative(options.cwd, test.path)}${run ? ` (${runTag({ run })})` : ''}`),
+            replay ? options.cwd : undefined,
           );
           if (!streaming) for (const line of lines) console.log(line);
-          return { index, result };
+          return { index, result: run ? { ...result, run } : result };
         } catch (error) {
           if (error instanceof RunStoppedError) {
             stoppedBy ??= error;
@@ -1263,17 +1328,20 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
           }
           throw error;
         }
-      });
+      };
 
-      for (const outcome of outcomes) {
-        if (outcome.result) {
-          results.push(outcome.result);
-          continue;
+      for (const round of rounds) {
+        const outcomes = await runWithConcurrency(round, concurrency, execute);
+        for (const outcome of outcomes) {
+          if (outcome.result) {
+            results.push(outcome.result);
+            continue;
+          }
+          // Recorded as not run rather than failed, and excluded from the score's
+          // denominator rather than counted against it (D3/D4).
+          incomplete ??= outcome.stopped;
+          results.push(...notRunResults([round[outcome.index]!], outcome.stopped!.message));
         }
-        // Recorded as not run rather than failed, and excluded from the score's
-        // denominator rather than counted against it (D3/D4).
-        incomplete ??= outcome.stopped;
-        results.push(...notRunResults([selected[outcome.index]!], outcome.stopped!.message));
       }
     }
   } finally {

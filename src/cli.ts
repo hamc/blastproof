@@ -80,6 +80,11 @@ program
   .option('--base <ref>', 'base git ref for --impacted', 'main')
   .option('--environment <name>', 'run in this named environment of the config (environments:)')
   .option('--url <url>', 'override config base_url for this run only (config file untouched)')
+  .option(
+    '--repeat <n>',
+    'run each test n times on the same code and say how many of its runs passed (n times the model calls)',
+    parsePositiveInt('--repeat'),
+  )
   .option('--dry-run', 'print the selection plan and exit without launching a browser or calling the LLM')
   .option(
     '--min-score <n>',
@@ -122,6 +127,7 @@ program
       base: string;
       environment?: string;
       url?: string;
+      repeat?: number;
       dryRun?: boolean;
       minScore?: number;
       junit?: string | boolean;
@@ -145,6 +151,7 @@ program
           base: options.base,
           environment: options.environment,
           url: options.url,
+          repeat: options.repeat,
           dryRun: options.dryRun,
           minScore: options.minScore,
           junit: options.junit,
