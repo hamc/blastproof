@@ -89,9 +89,48 @@ export function secretPattern(secret: string, print: Printed = bare): RegExp {
   return new RegExp(sourceOf(secret, print, '\\s+'), 'gi');
 }
 
-/** The comparison with the case and the spacing as supplied: what it finds, the application did not reformat. */
-function exactPattern(secret: string, print: Printed): RegExp {
-  return new RegExp(`^(?:${sourceOf(secret, print)})$`);
+/** Characters of a value in one pattern. A whole one stops compiling at some six thousand (#251). */
+const PIECE = 500;
+
+/**
+ * A value cut into pieces, each small enough for a pattern of its own (design
+ * find-a-long-secret-in-pieces, D1). One pattern for the whole of a long value
+ * does not compile, and the error the engine throws prints it.
+ *
+ * Each piece is matched where the one before it ended, so a piece must have one
+ * end only. A `%` is the one character that can leave two, as itself or as `%25`,
+ * and only while nothing but `25` repeated has followed it; no cut is made there,
+ * nor inside a run of spaces, which is compared as one (D2).
+ */
+export function piecesOf(value: string): string[] {
+  const chars = [...value];
+  const pieces: string[] = [];
+  let from = 0;
+  // How a `%` stands with only `25` repeated after it: 1 after the `%` or a `5`, 2 after a `2`.
+  let open = 0;
+  for (const [at, char] of chars.entries()) {
+    if (char === '%') open = 1;
+    else if (open === 1 && char === '2') open = 2;
+    else if (open === 2 && char === '5') open = 1;
+    else open = 0;
+    const next = chars[at + 1];
+    if (next === undefined || at + 1 - from < PIECE || open > 0) continue;
+    if (/\s/.test(char) && /\s/.test(next)) continue;
+    pieces.push(chars.slice(from, at + 1).join(''));
+    from = at + 1;
+  }
+  return [...pieces, chars.slice(from).join('')];
+}
+
+/** Where the pieces end when they match one after another from `at`, or -1. */
+function endOf(text: string, pieces: readonly RegExp[], at: number): number {
+  let end = at;
+  for (const piece of pieces) {
+    piece.lastIndex = end;
+    if (!piece.test(text)) return -1;
+    end = piece.lastIndex;
+  }
+  return end;
 }
 
 /**
@@ -159,8 +198,12 @@ export function labelledVariables(text: string): string[] {
 /** A registered value, the pattern that finds it and its label, built once per value. */
 interface CompiledSecret {
   value: string;
+  /** Finds where the value may start: its first piece. */
   pattern: RegExp;
-  exact: RegExp;
+  /** What must follow the first piece, each from where the last one ended. */
+  rest: RegExp[];
+  /** Every piece with the case and the spacing as supplied: what they match, the application did not reformat. */
+  exact: RegExp[];
   label: string;
 }
 
@@ -175,13 +218,27 @@ function compile(secrets: Iterable<string>, names?: ReadonlyMap<string, string>)
     // (design D2): an uppercased echo and a percent-encoded URL are the same
     // secret, and must read as the same secret.
     const label = redactionLabel(names?.get(value));
+    const [first, ...others] = piecesOf(value);
     return [...forms.values()].map((print) => ({
       value,
-      pattern: secretPattern(value, print),
-      exact: exactPattern(value, print),
+      pattern: secretPattern(first!, print),
+      rest: others.map((piece) => new RegExp(sourceOf(piece, print, '\\s+'), 'iy')),
+      exact: [first!, ...others].map((piece) => new RegExp(sourceOf(piece, print), 'y')),
       label,
     }));
   });
+}
+
+/** Every place the value is in `text`, none overlapping another. */
+function* placesOf(text: string, { pattern, rest }: CompiledSecret): Generator<{ start: number; end: number }> {
+  pattern.lastIndex = 0;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const start = match.index;
+    const end = endOf(text, rest, start + match[0].length);
+    if (end !== -1) yield { start, end };
+    // The rest not being there says nothing about a start inside the first piece.
+    pattern.lastIndex = end === -1 ? start + 1 : end;
+  }
 }
 
 /** A secret's place in a text. */
@@ -208,10 +265,15 @@ function maskCompiled(
 ): string {
   const all: Found[] = [];
   for (const secret of compiled) {
-    for (const match of text.matchAll(secret.pattern)) {
-      const found = match[0];
-      const likeness = found === secret.value ? 2 : secret.exact.test(found) ? 1 : 0;
-      all.push({ start: match.index, end: match.index + found.length, text: found, likeness, secret });
+    try {
+      for (const { start, end } of placesOf(text, secret)) {
+        const found = text.slice(start, end);
+        const likeness = found === secret.value ? 2 : endOf(found, secret.exact, 0) === found.length ? 1 : 0;
+        all.push({ start, end, text: found, likeness, secret });
+      }
+    } catch {
+      // The engine's message holds the pattern, which is the value.
+      throw new Error(`The value of ${secret.label} cannot be masked: it is too long for its characters. Use a shorter one.`);
     }
   }
   if (all.length === 0) return text;

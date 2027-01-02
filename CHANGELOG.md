@@ -5,6 +5,13 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Security
+
+- **A long secret is masked, and never printed by an error**
+  ([#251](https://github.com/hamc/blastproof/issues/251)). A value of some 6 KB or more, such as a
+  large JSON credential, stopped the run with an error that held the value. If you have seen an
+  `Invalid regular expression` error in a log, consider changing that secret.
+
 ## [0.44.0] — 2027-01-02
 
 Minor. A session that has expired, or is another user's, stops the run before the first test, however
