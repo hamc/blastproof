@@ -134,7 +134,8 @@ pointed at that field is also a secret the redaction above was never told to
 protect, since it registers the values your steps and your recipe reference.
 
 Every value your tests or auth recipe reference is redacted from everything else
-crossing into a prompt, in both literal and percent-encoded form. Redaction
+crossing into a prompt, in literal and percent-encoded form and as the page
+snapshot escapes it. Redaction
 matches known values, so treat it as a strong default rather than a guarantee
 against a deliberately hostile application.
 

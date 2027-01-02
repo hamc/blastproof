@@ -104,12 +104,13 @@ export function labelledVariables(text: string): string[] {
 /**
  * A value in every form an accessibility snapshot prints it in (design
  * mask-a-secret-the-snapshot-escaped, D1): as it is; with `"` and `\` escaped,
- * in a name or in text YAML has to quote; and with `'` doubled as well, in a name
- * on a line YAML quotes whole, as it does one holding `: `.
+ * in a name or in text YAML has to quote; and either of them with `'` doubled,
+ * in a name on a line YAML quotes whole, as it does one holding `: `. The first
+ * of those two is a name that starts and ends with `/`, which is not escaped.
  */
 function asTheSnapshotPrints(value: string): string[] {
   const escaped = value.replace(/["\\]/g, '\\$&');
-  return [value, escaped, escaped.replace(/'/g, "''")];
+  return [value, escaped].flatMap((form) => [form, form.replace(/'/g, "''")]);
 }
 
 /** A registered value, the pattern that finds it and its label, built once per value. */

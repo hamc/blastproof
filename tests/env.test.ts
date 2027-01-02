@@ -177,12 +177,14 @@ describe('SecretsMask', () => {
     [`pa's"s\\: x`, String.raw`- 'button "pa''s\"s\\: x" [ref=e2]'`],
     [`pa's"s\\: x`, String.raw`- paragraph [ref=e3]: "pa's\"s\\: x"`],
     ['pa"ss', String.raw`- paragraph [ref=e3]: "code: pa\"ss"`],
+    // A name between slashes is printed as it is, and YAML still quotes the line.
+    [`: {"'x`, `- 'button /a: : {"''x/ [ref=e2]'`],
   ])('redacts %s as the snapshot escapes it', (secret, line) => {
     const mask = new SecretsMask();
     mask.registerFrom('{{env.PW}}', { PW: secret });
     const masked = mask.mask(line);
     // The whole of it, and none of the line around it.
-    expect(masked.replace(/Token: |Key: |code: /, '')).toMatch(
+    expect(masked.replace(/Token: |Key: |code: /, '').replace(/\/a: (.*)\//, '"$1"')).toMatch(
       /^- (?:'?button "\[redacted PW\]" \[ref=e2\]'?|paragraph \[ref=e3\]: "?\[redacted PW\]"?)$/,
     );
     // Our snapshot changed it, not the application.
