@@ -270,11 +270,11 @@ describe('a sentence a comment cuts short, as reported (#261)', () => {
       path.join(dir, '.blastproof', 'config.yaml'),
       `base_url: http://localhost:1\nauth:\n  steps:\n    - fill the password with ${SECRET} #1x\n` +
         '  roles:\n    admin:\n      steps: [log in]\n      verify: sees #8\n' +
-        'environments:\n  ci:\n    auth:\n      steps: [open #9\n        ]\n',
+        'environments:\n  ci:\n    base_url: http://localhost:2\n    auth:\n      steps: [open #9\n        ]\n',
     );
     await loadConfig(dir);
     const printed = warn.mock.calls.flat().join('\n');
-    expect(printed.match(/at line \d+/g)).toEqual(['at line 4', 'at line 8', 'at line 12']);
+    expect(printed.match(/at line \d+/g)).toEqual(['at line 4', 'at line 8', 'at line 13']);
     expect(printed).toContain('config.yaml at line 4, column');
     expect(printed).toContain('"steps" text before it is cut short');
     expect(printed).not.toContain(SECRET);
