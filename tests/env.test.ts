@@ -170,6 +170,7 @@ describe('SecretsMask', () => {
   it.each([
     ['pa"ss', String.raw`- button "pa\"ss" [ref=e2]`],
     ['pa"ss', '- paragraph [ref=e3]: pa"ss'],
+    [`pa's"s`, `- paragraph [ref=e3]: pa's"s`],
     ['pa\\ss', String.raw`- button "pa\\ss" [ref=e2]`],
     ['pass\\', String.raw`- button "pass\\" [ref=e2]`],
     ["pa'ss", `- 'button "Token: pa''ss" [ref=e2]'`],
