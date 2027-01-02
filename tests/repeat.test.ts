@@ -183,7 +183,7 @@ describe('run --repeat', () => {
     expect(printed).toMatch(/FAIL +P1 .*d\.yaml/);
     expect((await json()).repeated).toHaveLength(3);
     const html = await readFile(path.join(dir, 'report.html'), 'utf8');
-    expect(html).toContain('<td>Cart &lt;b&gt;</td>');
+    expect(html).toMatch(/<td>Cart &lt;b&gt;<\/td><td>[^<]*b\.yaml<\/td><td>2 of 2 passed<\/td>/);
     expect(html).not.toContain('<td>Cart <b></td>');
   });
 

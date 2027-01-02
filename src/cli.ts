@@ -91,7 +91,7 @@ program
   .option('--url <url>', 'override config base_url for this run only (config file untouched)')
   .option(
     '--repeat <n>',
-    'run each test n times on the same code and say how many of its runs passed (n times the model calls)',
+    'run each test n times on the same code and say how many of its runs passed (n times the model calls, at most 1000)',
     parseRepeat,
   )
   .option('--dry-run', 'print the selection plan and exit without launching a browser or calling the LLM')
