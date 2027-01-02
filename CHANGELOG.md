@@ -5,6 +5,11 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.43.2] — 2027-01-01
+
+Patch. A secret with a space or a special character, in the address of a page or a link, could reach
+the model provider and the reports. Update if one of yours can appear there. Nothing else changes.
+
 ### Security
 
 - **A secret is masked in an address however the browser encodes it**
@@ -13,6 +18,9 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
   form sent `a b` as `a+b`. Such a value from `{{env.*}}`, in the address of a page or a link,
   reached the model provider and could reach a report. If yours has a space or a special character
   and appears in an address, consider changing it.
+- **Two similar secrets are told apart.** When one was found inside the encoding of another, or across
+  its edge, a piece could be left in the text. All of both is now masked, and the label names the
+  longer one.
 
 ## [0.43.1] — 2027-01-01
 
