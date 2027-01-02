@@ -8,6 +8,7 @@ import {
   roleOf,
   rolesNeeded,
   seedContext,
+  staleSessionLine,
   unknownRole,
   type AuthSession,
   type BrowserLike,
@@ -772,7 +773,7 @@ function printDryRun(
   //
   // `auth.steps` runs once before any selected test and spends model calls
   // through the same executeTest loop (design D8) — a login recipe with static
-  // headers/cookies/storage_state does not call the model at all, but `steps`
+  // headers/cookies/storage_state calls it only for a `verify`, but `steps`
   // does, and a ceiling that omitted it could be exceeded by the first run that
   // configures a login journey. Included here for that reason (DEF-001 follow-up:
   // the number must not be exceedable by anything it claims to bound).
@@ -783,15 +784,22 @@ function printDryRun(
   // a login the run no longer performs is conservative and nothing exceeds it, but
   // an overestimate that persists teaches people to discount the number, which is
   // how a ceiling stops being read at all.
-  const logins = rolesNeeded(config.auth, selected)
-    .map((role) => recipeOf(config.auth, role)!)
-    .filter((recipe) => recipe.steps !== undefined);
+  const recipes = rolesNeeded(config.auth, selected).map((role) => recipeOf(config.auth, role)!);
+  const logins = recipes.filter((recipe) => recipe.steps !== undefined);
   // A judgment the first judge does not pass makes two calls (design
   // a-decision-model-judges-first, D8).
   const judgeCalls = config.first_judge ? 2 : 1;
-  // `auth.verify` is judged on the page the login ended on and again in a fresh
-  // context, each asked again on a malformed answer up to the retry budget.
-  const verifyCalls = logins.filter((recipe) => recipe.verify).length * 2 * config.max_retries_per_step * judgeCalls;
+  // A session is verified in a fresh context in at most one judgment more than the
+  // retry budget. A login is also verified on the page it ended on, and a cached
+  // session once more before it (design judge-verify-for-every-session, D6).
+  const retries = config.max_retries_per_step;
+  const verified = recipes.filter((recipe) => recipe.verify !== undefined);
+  const verifyCalls =
+    judgeCalls *
+    verified.reduce(
+      (sum, recipe) => sum + (retries + 1) + (recipe.steps ? retries + (recipe.cache ? retries + 1 : 0) : 0),
+      0,
+    );
   const ceiling =
     estimateMaxModelCalls(
       [...selected, ...logins.map((recipe) => ({ steps: recipe.steps! }))],
@@ -799,8 +807,11 @@ function printDryRun(
       config.max_retries_per_step,
       judgeCalls,
     ) + verifyCalls;
-  const authNote =
-    logins.length === 0 ? '' : logins.length === 1 ? ', including the login journey' : `, including ${logins.length} login journeys`;
+  const parts = [
+    ...(logins.length > 0 ? [logins.length === 1 ? 'the login journey' : `${logins.length} login journeys`] : []),
+    ...(verified.some((recipe) => !recipe.steps) ? ['verifying a session no login made'] : []),
+  ];
+  const authNote = parts.length > 0 ? `, including ${parts.join(' and ')}` : '';
   console.log(
     `Worst case: up to ${ceiling} model call(s) for this selection${authNote} (a maximum, not a prediction).`,
   );
@@ -1127,6 +1138,7 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
           device: config.browser.device,
           mask: runMask,
           onEvent: printEvent,
+          onStaleSession: (why) => console.log(staleSessionLine(why)),
           onHiddenFrame,
           onHiddenDialog,
         });

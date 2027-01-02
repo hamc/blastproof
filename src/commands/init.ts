@@ -73,6 +73,8 @@ routes:
 #    automated honestly. The file holds live session cookies: NEVER commit it.
 # auth:
 #   storage_state: .blastproof/auth.json
+#   verify: a signed-in indicator is visible   # notices a session that has expired
+#   verify_at: /account                        # where to look; base_url without it
 #
 # 3) Static values, for token-based apps where driving a UI would be theatre:
 # auth:

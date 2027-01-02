@@ -5,6 +5,29 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **`auth.verify` is checked for every session**
+  ([#238](https://github.com/hamc/blastproof/issues/238)). It was judged only after a login journey.
+  A session from `storage_state`, `headers` or `cookies` was never checked, so one that had expired let
+  a test like "a member never sees the refund button" pass for somebody signed out. Now blastproof
+  opens a page with the session before the first test and exits 2 if `verify` does not hold. New
+  `auth.verify_at` names the page; without it, `base_url`.
+- **A cached session that has expired signs in again.** With `auth.cache` and a `verify`, each run
+  checks the cached session first, which costs one model call, and replaces it when it no longer holds.
+
+### Changed
+
+- A `verify` beside `storage_state`, `headers` or `cookies` printed a warning and was ignored. It can
+  now stop the run. If it names something `base_url` does not show, set `verify_at`.
+- A `verify` that fails on a page opened with the session is asked once more before the run stops, and
+  a page outside the allowed origins is not read.
+
+### Fixed
+
+- `auth.cache` beside `storage_state`, `headers` or `cookies` used a session an earlier login journey
+  had cached, in place of the one configured.
+
 ## [0.43.2] — 2027-01-01
 
 Patch. A secret with a space or a special character, in the address of a page or a link, could reach

@@ -40,9 +40,10 @@ shape that erases its own evidence.
 
 ### `verify` is worth the extra model call
 
-It is optional and strongly recommended. It is judged after a login journey only:
-the other two strategies open no page to judge it on, so a `verify` beside one
-gets a warning and is not checked.
+It is optional and strongly recommended, with any of the three strategies. It is
+judged before the first test, so a session that has expired, or is another
+user's, stops the run instead of passing a test like "a member never sees the
+refund button" for somebody signed out.
 
 Without it, a wrong password surfaces as *every test failing on a login wall* —
 N failures, none of which names the cause. You spend a full run and a full
@@ -60,6 +61,30 @@ survive capture (one an app keeps in memory or a service worker) stops the run
 there, with exit 2 and a message saying the captured session does not keep the
 sign-in, instead of every test failing on the login page. That costs a second
 model call.
+
+Name something only that user sees. A `verify` that also holds for a visitor,
+such as "the page has a menu", checks nothing.
+
+### Reusing a login between runs
+
+With `cache: true`, a login journey runs once and later runs reuse its session,
+kept in `.blastproof/.auth-state.json`, which git ignores.
+
+```yaml
+auth:
+  steps:
+    - navigate to /login
+    - fill the email field with {{env.TEST_EMAIL}}
+    - fill the password field with {{env.TEST_PASSWORD}}
+    - submit the login form
+  verify: the page shows the account menu
+  cache: true
+```
+
+With a `verify`, each run first judges it on the page the login ended on, opened
+with the cached session: one model call. When it does not hold, the run says why,
+signs in again and replaces the session. Without a `verify` an expired session is
+reused as it is, and every test starts signed out.
 
 ### What the session holds
 
@@ -100,8 +125,24 @@ holding it is signed in as you. `blastproof init` adds it to `.gitignore`;
 never commit one, and treat it in CI exactly as you would a password — a secret
 written to disk at job start, not a file in the repository.
 
-Sessions expire. When a suite that worked yesterday fails everywhere on a login
-wall today, recapture before debugging anything else.
+Sessions expire, and a `verify` is how the run notices:
+
+```yaml
+auth:
+  storage_state: .blastproof/auth.json
+  verify: the page shows the account menu
+  verify_at: /account
+```
+
+blastproof opens the page with the session, judges `verify` there, and exits 2
+before any test if it does not hold. Then capture the session again. `verify_at`
+is a path of the application. Without it the page is `base_url`, which may show
+nothing about who is signed in. A login journey needs no `verify_at` and refuses
+one: it is judged on the page it ends on.
+
+If the page redirects to an origin you have not declared, as an expired session
+behind an identity provider does, its content is not read and the session counts
+as not signed in.
 
 ## 3. Static values
 
@@ -114,7 +155,7 @@ auth:
 ```
 
 Headers are sent with every request the browser makes for the duration of the
-run.
+run. `verify` and `verify_at` work here as they do for a captured session.
 
 ## Secrets
 
@@ -206,7 +247,7 @@ steps:
 ```
 
 - Each role is a recipe of its own, with one of the three strategies and its own
-  `cache`, and `verify` if it signs in with `steps`. Nothing is inherited from the default one.
+  `verify`, `verify_at` and `cache`. Nothing is inherited from the default one.
 - A run signs in once for each role its selected tests name, before the first
   test. A role nobody selected is never signed in as, and its variables need not
   be set. One that cannot sign in
@@ -221,13 +262,11 @@ steps:
 - A test runs as one user from start to finish. A journey that needs two at once
   cannot be written.
 
-In a login journey, a `verify` that names something only that role sees is worth
-more here than anywhere: without it, an admin login that lands on a member's session is found
-only by the tests that happen to look.
+A `verify` that names something only that role sees is worth more here than
+anywhere: without it, an admin session that is really a member's, or nobody's, is
+found only by the tests that happen to look.
 
-If a role uses `storage_state`, nothing checks whose session the file holds or
-whether it has expired, so give the role a test that asserts what only it sees.
-Keep its file out of git too. `init` ignores
+If a role uses `storage_state`, keep its file out of git too. `init` ignores
 `.blastproof/auth.json` and `.blastproof/auth-*.json`; a project scaffolded before
 0.41.0 ignores only the first.
 
