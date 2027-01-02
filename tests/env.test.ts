@@ -239,7 +239,12 @@ describe('SecretsMask', () => {
     // One inside the encoding of another.
     [{ PIN: '4012', B: 'p@12' }, '?q=p%4012', '?q=[redacted B]'],
     [{ A: 'a%20', B: 'a bc' }, '/p?q=a%20bc', '/p?q=[redacted B]'],
-    // Neither leaves a piece of the other.
+    // Neither leaves a piece of the other, and a find that lost warns of nothing.
+    [{ A: 'abcdef', B: 'cd' }, 'abcdef', '[redacted A]'],
+    [{ A: 'xHUNTERx', B: 'hunter' }, 'xHUNTERx', '[redacted A]'],
+    // Alike in everything: the first registered.
+    [{ A: 'Hunter%20', B: 'Hunter ' }, 'Hunter%20', '[redacted A]'],
+    [{ A: 'a/"', B: 'a\\"' }, 'a/%22', '[redacted A]'],
     [{ A: 'abcd', B: 'cdefg' }, 'x abcdefg y', 'x [redacted B] y'],
     [{ A: 'ab', B: 'cd' }, 'abcd', '[redacted A][redacted B]'],
     // A label is not searched again.

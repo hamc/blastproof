@@ -41,4 +41,4 @@ The comparison SHALL be a property of the mask itself, so every channel it alrea
 
 #### Scenario: Two values that overlap
 - **WHEN** one registered value is found inside, or across the edge of, another found in the same text
-- **THEN** the label names the longer find, and no part of either value is left
+- **THEN** the label names the longer find, and everything either find covers is redacted

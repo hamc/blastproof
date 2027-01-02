@@ -26,6 +26,7 @@ A value that starts with a space is still looked for from every space of a long 
 - A page in another charset than UTF-8 encodes `é` in a query as that charset does.
 - A path drops `/./` and `/../`, and an address drops tabs and line breaks. A value holding them is no longer there whole.
 - A form sends a line break as `%0D%0A`, and a letter outside ASCII that the application uppercased is encoded as another letter.
+- A value that can overlap itself, glued to another: with `1111` and `x1`, the last `1` of `x11111` is left.
 - A value encoded twice, as in an address inside an address.
 
 These are left to the limit the documentation states.
@@ -34,6 +35,6 @@ These are left to the limit the documentation states.
 
 The mask replaced one value after another, longest first, so that `demo` did not mask inside `demo123`. With a pattern that finds text of several lengths, the length of the value no longer says which find is longer. The first version labelled `corp/ana` as the variable holding `corp\ana` when another held exactly that, which is the confusion the labels exist to end (#87), and it left `p%` of `p@12` beside a PIN of `4012` found inside `p%4012`.
 
-So every value is looked for in the text as it came. Of two finds that overlap, the longer names the label, then the one equal to its value, then the one only printed or encoded, then the one in another case or spacing. Everything either covers is redacted, where a second value used to leave its other half. A label is never searched, because nothing is searched twice.
+So every value is looked for in the text as it came. Of two finds that overlap, the longer names the label, then the one equal to its value, then the one only printed or encoded, then the one in another case or spacing. Everything either covers is redacted, where a second value used to leave its other half. Within one call a label is never searched, because nothing is searched twice. Text that is masked again in a later call still has its labels searched, as before.
 
 Another sort was considered: by the length of the value with every character encoded. It fixed these cases and not a value that itself holds `%20`.
