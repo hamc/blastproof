@@ -28,7 +28,7 @@ The executor re-observes a failed judgment on a freshly settled page (trustworth
 
 ### D5. A page outside the allowed origins is not read
 
-An expired session often redirects to an identity provider. Its content must not reach a model unless its origin is declared, so the address is compared before every snapshot and again after it, before anything is sent: an application redirects when its server answers, which can be while the snapshot is taken. The executor compares only before. And a page outside is the answer "not signed in". The message gives its origin only, since such an address carries tokens. For the same reason a browser's error is cut to its first line, with no query in its addresses. This now holds for the check after a login journey too, which did not compare.
+An expired session often redirects to an identity provider. Its content must not reach a model unless its origin is declared, so the address is compared before every snapshot and again after it, before anything is sent: an application redirects when its server answers, which can be while the snapshot is taken. The executor compares only before. And a page outside is the answer "not signed in". The message gives its origin only, since such an address carries tokens. For the same reason a browser's error is printed without its call log, and with no query in its addresses. This now holds for the check after a login journey too, which did not compare.
 
 ### D6. The ceiling
 

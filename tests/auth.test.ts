@@ -1063,10 +1063,12 @@ describe('verify, for every session (judge-verify-for-every-session)', () => {
 
     it('says a session that cannot be restored is unusable, not expired', async () => {
       await writeFile(path.join(dir, 'state.json'), JSON.stringify(CAPTURED));
-      const { browser } = visitingBrowser(undefined, { restore: 'Cookie should have a url' });
+      const { browser } = visitingBrowser(undefined, { restore: 'browser.newContext: Error setting storage state:\nCookie should have a url or a domain/path pair' });
       const auth = { storage_state: 'state.json', verify: 'signed in', cache: false };
       const error = await failure(authenticate(options(auth, judging([]).brain, browser)));
-      expect(error!.message).toContain('cannot be used: it cannot be restored into a browser context: Cookie should have a url');
+      expect(error!.message).toContain(
+        'cannot be restored into a browser context: browser.newContext: Error setting storage state: Cookie should have a url or a domain/path pair',
+      );
       expect(error!.message).not.toContain('expired');
     });
 

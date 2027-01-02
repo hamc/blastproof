@@ -511,7 +511,7 @@ async function whyNotSignedIn(
         malformed++;
         if (malformed >= maxRetries) {
           if (refused) return refused;
-          throw new AuthError(`Authentication could not be verified: ${messageOf(error)}`);
+          throw new AuthError(`Authentication could not be verified: ${withoutQueries(messageOf(error))}`);
         }
       }
       await waitForSettled(page);
@@ -522,12 +522,14 @@ async function whyNotSignedIn(
 }
 
 /**
- * The first line of a browser's error, its addresses cut at the query: one where a
- * login ended, or was sent on, can carry a token, and no mask knows it. Called on
- * text already masked.
+ * A browser's error on one line, without its call log and with its addresses cut at
+ * the query: one where a login ended, or was sent on, can carry a token, and no mask
+ * knows it. Every line before the log is kept, since a state that does not restore
+ * has its cause on the second. Called on text already masked.
  */
 function withoutQueries(message: string): string {
-  return message.split('\n')[0]!.replace(/(\bhttps?:\/\/[^\s?#]*)[?#]\S*/gi, '$1');
+  const said = message.split(/\n\s*Call log:/)[0]!.trim().replace(/\s*\n\s*/g, ' ');
+  return said.replace(/(\bhttps?:\/\/[^\s?#]*)[?#]\S*/gi, '$1');
 }
 
 function originOf(address: string): string {
