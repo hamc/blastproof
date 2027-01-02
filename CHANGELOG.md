@@ -7,11 +7,11 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ### Fixed
 
-- **An element can be named by the text on it**
-  ([#258](https://github.com/hamc/blastproof/issues/258)). A button whose accessible name is "Login"
-  and whose text is "Log in" could be refused when the model picked it correctly and called it "Log in",
-  until the step failed. The text is now accepted, unless another element of the same kind goes by it.
-  When a name matches neither, the refusal says which one to use.
+- **A refused target says which name to use**
+  ([#258](https://github.com/hamc/blastproof/issues/258)). On a button whose accessible name is "Login"
+  and whose text is "Log in", a model could pick the right button, call it "Log in", and be refused
+  until the step failed. The refusal only told it to look for another element. It now also gives the
+  role and name to answer with if the element is the right one.
 
 ## [0.44.1] — 2027-01-02
 

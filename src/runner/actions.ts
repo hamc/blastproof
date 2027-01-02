@@ -201,26 +201,6 @@ function describeElement(element: SnapshotElement): string {
 }
 
 /**
- * Whether `said` is the text shown on `element` instead of its name, and no
- * other element of the role goes by it (design
- * name-an-element-by-its-visible-text, D2). Another that does may be the one
- * the model meant, with this one's ref copied by mistake.
- */
-function namedByItsText(
-  said: string | undefined,
-  element: SnapshotElement,
-  refs: ReadonlyMap<string, SnapshotElement>,
-): boolean {
-  const name = normaliseName(said);
-  if (name === '' || normaliseName(element.visible) !== name) return false;
-  for (const other of refs.values()) {
-    if (other === element || normaliseName(other.role) !== normaliseName(element.role)) continue;
-    if (normaliseName(other.name ?? other.text) === name || normaliseName(other.visible) === name) return false;
-  }
-  return true;
-}
-
-/**
  * Binds an action's target to the element its ref names in the snapshot the
  * model was given (design act-on-the-element-the-model-read, D2/D5). The ref
  * alone decides the element; the role and name the model wrote are checked
@@ -228,7 +208,6 @@ function namedByItsText(
  * refused instead of clicking the neighbour. The returned action carries the
  * snapshot's own role and name, which is what the record, the reports and the
  * commit-repeat identity read: the element acted on, never the model's words.
- * The text a user reads on the element is accepted for its name (#258).
  *
  * Throws {@link ActionError}, one failed attempt, on a missing, unknown or
  * mismatched ref. An action with no target (navigate, a bare press) is
@@ -249,16 +228,18 @@ export function bindTarget(action: AgentAction, refs: ReadonlyMap<string, Snapsh
   }
   const shown = element.name ?? element.text;
   const sameRole = normaliseName(target.role) === normaliseName(element.role);
-  const sameName = normaliseName(target.name) === normaliseName(shown) || namedByItsText(target.name, element, refs);
+  const sameName = normaliseName(target.name) === normaliseName(shown);
   if (!sameRole || !sameName) {
     const said = [target.role ?? '(no role)', target.name === undefined ? '' : `"${target.name}"`]
       .filter(Boolean)
       .join(' ');
-    // The ref may be the right one and only the words wrong, and a model told
-    // just to look for another ref repeated itself until the step failed (#258).
+    // The ref may be the right one and only the words wrong, such as the text
+    // on a button whose name differs. Told just to look for another ref, a
+    // model repeated itself until the step failed (#258).
+    const answer = shown === undefined ? `role "${element.role}" and no name` : `role "${element.role}" and name "${shown}"`;
     throw new ActionError(
       `refused: ref ${ref} is ${describeElement(element)}, not ${said}, so nothing was done. ` +
-        `If ${describeElement(element)} is the element you mean, answer with the same ref and exactly that role and name. ` +
+        `If that is the element you mean, answer with the same ref, ${answer}. ` +
         'If not, use the [ref=…] on the line of the element you mean in the current snapshot.',
     );
   }

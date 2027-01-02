@@ -3,9 +3,7 @@
 ### Requirement: Live element resolution
 The executor SHALL resolve a target element by the ref the current accessibility snapshot gave it, on every action attempt, and SHALL NOT persist refs or selectors between actions, steps or runs. A ref SHALL resolve to the element it was read from or to nothing: there SHALL be no search by role, name or text, no substring match and no first hit. The configured browser timeout SHALL bound navigation and how long a resolved element is waited on to become actionable, so that a slow application is waited for rather than retried at.
 
-The role and accessible name the model gives SHALL be compared with those the snapshot shows for that ref, the name normalised for case and runs of whitespace, or with the element's inline text where it has no name. A disagreement, or a target with no role, SHALL be refused as one failed attempt, naming what the model said and what the ref is, and saying to answer with the same ref and that role and name if it is the element meant.
-
-The text shown on an element that has a name SHALL be accepted in place of that name, compared the same way, when it is the element's whole text with icon-font words left out, the element is not a field and holds no element other than text and images, and no other element of the same role has that name or that text. The action SHALL be recorded under the accessible name.
+The role and accessible name the model gives SHALL be compared with those the snapshot shows for that ref, the name normalised for case and runs of whitespace, or with the element's inline text where it has no name. A disagreement, or a target with no role, SHALL be refused as one failed attempt, naming what the model said and what the ref is, and giving the role and name to answer with if the ref is the element meant.
 
 A ref that resolves to nothing, because the page changed since the snapshot, SHALL fail the attempt at once with that reason, and the next iteration SHALL read a fresh snapshot.
 
@@ -57,18 +55,10 @@ A ref that resolves to nothing, because the page changed since the snapshot, SHA
 - **WHEN** the element a ref was read from has been replaced or navigated away from
 - **THEN** the attempt fails within milliseconds saying the page changed since the snapshot, rather than waiting out the browser timeout
 
-#### Scenario: An element named by the text on it
+#### Scenario: A refusal gives the name to answer with
 - **WHEN** the snapshot shows `button "Login" [ref=e1]: exit_to_app Log in`, and the model gives ref `e1` with the name `Log in`
-- **THEN** the button is clicked, and the record names it "Login"
+- **THEN** nothing is clicked, and the refusal says to answer with the same ref, role "button" and name "Login" if that is the element meant
 
-#### Scenario: A neighbour whose text contains the name is refused
-- **WHEN** the model gives the ref of a button showing "Log in with Google" with the name `Log in`
-- **THEN** nothing is clicked
-
-#### Scenario: The text on an element is another element's name
-- **WHEN** a button "Enter" shows the text "Log in", another button is named "Log in", and the model gives the ref of the first with the name `Log in`
-- **THEN** nothing is clicked
-
-#### Scenario: A refusal says how to correct the name
-- **WHEN** the model gives a ref with a name that is neither the element's name nor its text
-- **THEN** the refusal says to answer with the same ref and the element's own role and name if that is the element meant
+#### Scenario: A refusal over an element with no name
+- **WHEN** the model gives a name for a ref whose line has neither a name nor inline text
+- **THEN** the refusal says to answer with its role and no name

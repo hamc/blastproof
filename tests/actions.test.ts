@@ -351,55 +351,24 @@ describe('bindTarget: the model names a ref, and the ref decides the element', (
     );
   });
 
-  describe('the text on an element, where its name says something else (#258)', () => {
-    // Juice Shop's login form and banner, as AI mode prints them.
-    const shop = [
-      '- button "Login" [ref=e1]: exit_to_app Log in',
-      '- button "Login with Passkey" [ref=e2]: key Log in with Passkey',
-      '- button "Login with Google" [ref=e3]: Log in with Google',
-      '- button "Close Welcome Banner" [ref=e4]:',
-      '  - generic [ref=e5]: visibility_off Dismiss',
-      '- textbox "Email" [ref=e6]: bob',
-      '- link "Cart, 2 items" [ref=e10]:',
-      '  - /url: /cart',
-      '  - text: Basket',
-      '- listitem "Row" [ref=e7]:',
-      '  - text: Apple',
-      '  - button "Delete" [ref=e8]',
-    ];
-    const at = (ref: string, role: string, name: string, lines = shop) =>
-      bindTarget(click({ ref, role, name }), indexRefs(lines.join('\n'))).target;
-
-    it('accepts it, and records the name', () => {
-      expect(at('e1', 'button', 'Log in')).toEqual({ ref: 'e1', role: 'button', name: 'Login' });
-      expect(at('e4', 'button', 'Dismiss')).toEqual({ ref: 'e4', role: 'button', name: 'Close Welcome Banner' });
-      expect(at('e10', 'link', 'Basket')?.name).toBe('Cart, 2 items');
-      expect(at('e3', 'button', 'log in  with google')?.name).toBe('Login with Google');
-    });
-
-    it("refuses a neighbour whose text only contains it", () => {
-      expect(() => at('e3', 'button', 'Log in')).toThrow('refused: ref e3 is button "Login with Google"');
-      expect(() => at('e2', 'button', 'Log in')).toThrow('refused: ref e2');
-    });
-
-    it('refuses it when another element of the role goes by it, by name or by text', () => {
-      expect(() => at('e1', 'button', 'Log in', [...shop, '- button "Log in" [ref=e9]'])).toThrow('refused: ref e1');
-      expect(() => at('e1', 'button', 'Log in', [...shop, '- button "Enter" [ref=e9]: Log in'])).toThrow('refused: ref e1');
-      expect(at('e1', 'button', 'Log in', [...shop, '- link "Log in" [ref=e9]'])?.ref).toBe('e1');
-    });
-
-    it("refuses another role, a field's value, and the text of an element that holds others", () => {
-      expect(() => at('e1', 'link', 'Log in')).toThrow('refused: ref e1');
-      expect(() => at('e6', 'textbox', 'bob')).toThrow('refused: ref e6');
-      expect(() => at('e7', 'listitem', 'Apple')).toThrow('refused: ref e7');
-      expect(() => at('e7', 'listitem', 'Delete')).toThrow('refused: ref e7');
-    });
-
-    it('says the name to use when the ref may be right', () => {
-      expect(() => at('e2', 'button', 'Passkey')).toThrow(
-        'If button "Login with Passkey" is the element you mean, answer with the same ref and exactly that role and name.',
-      );
-    });
+  it('says what to answer when the ref is the right one and only the words are wrong (#258)', () => {
+    // Juice Shop's login form, as AI mode prints it.
+    const shop = indexRefs(
+      [
+        '- button "Login" [ref=e1]: exit_to_app Log in',
+        '- button "Login with Google" [ref=e2]: Log in with Google',
+        '- button [ref=e3]:',
+        '  - img "PayPal" [ref=e4]',
+        '  - text: Pay',
+      ].join('\n'),
+    );
+    const at = (ref: string, name: string) => () => bindTarget(click({ ref, role: 'button', name }), shop);
+    expect(at('e1', 'Log in')).toThrow(
+      'If that is the element you mean, answer with the same ref, role "button" and name "Login". If not, use the [ref=…]',
+    );
+    expect(at('e2', 'Log in')).toThrow('role "button" and name "Login with Google"');
+    expect(at('e3', 'Pay')).toThrow('role "button" and no name');
+    expect(at('e1', 'Login')().target?.ref).toBe('e1');
   });
 
   it('leaves an action without a target alone, and treats an empty target as none', () => {
