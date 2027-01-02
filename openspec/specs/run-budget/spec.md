@@ -128,3 +128,10 @@ A model call that ends without a usable answer (its output did not parse, missed
 #### Scenario: A runaway cut off at the limit
 - **WHEN** a call is cut off at the output limit and the provider reports 5096 tokens for it
 - **THEN** the run's call count and token count include it
+
+### Requirement: The worst case counts every repeated run
+Under `--repeat <n>`, the reported worst case SHALL count each selected test n times and the sessions once. The run's budget SHALL cover all the runs together.
+
+#### Scenario: A repeated dry run
+- **WHEN** `run --dry-run --repeat 5` is invoked on a selection that needs no session
+- **THEN** the worst case is five times that of the same dry run without `--repeat`

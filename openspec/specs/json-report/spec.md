@@ -6,7 +6,7 @@ The run as one JSON document, for a coding agent or a script to read instead of 
 ## Requirements
 
 ### Requirement: The run as one JSON document
-The JSON report SHALL be one document with a `version`, the run's `outcome`, its exit code, the errors that ended it or failed a gate, its warnings, and one entry per test with its status, its steps and, when it failed, the failing step, the reason, what the browser reported and the screenshot's path. It SHALL carry the score, what the run spent and why it is incomplete, when there is one. A field that does not apply SHALL be absent. Paths SHALL be relative to the project, with `/`.
+The JSON report SHALL be one document with a `version`, the run's `outcome`, its exit code, the errors that ended it or failed a gate, its warnings, and one entry per test, or per run of it under `--repeat`, with its status, its steps and, when it failed, the failing step, the reason, what the browser reported and the screenshot's path. It SHALL carry the score, what the run spent and why it is incomplete, when there is one. A field that does not apply SHALL be absent. Paths SHALL be relative to the project, with `/`.
 
 `outcome` SHALL be `passed` for exit code 0, `incomplete` for a run stopped by its budget, its deadline or the model provider, `failed` for any other exit code 1, and `error` for exit code 2.
 
@@ -52,3 +52,10 @@ Everything in the report SHALL be masked as in the other reports. When the run h
 #### Scenario: A secret typed in the failed step
 - **WHEN** the failed step typed `{{env.PASSWORD}}`
 - **THEN** no part of the report holds its value, and the entry says the screenshot may show secrets
+
+### Requirement: Repeated runs in the JSON report
+Under `--repeat <n>` with n above 1, the document SHALL carry `repeat` and, for each test, `repeated` with how many runs passed, failed and were not run. `tests` SHALL have one entry for each run, with its number in `run`. Otherwise these fields SHALL be absent.
+
+#### Scenario: One failed run of four
+- **WHEN** a test fails the third of four runs
+- **THEN** its `repeated` entry has 3 passed and 1 failed, and the failed entry in `tests` has `run` 3
