@@ -5,6 +5,15 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Security
+
+- **A secret is masked in an address however the browser encodes it**
+  ([#248](https://github.com/hamc/blastproof/issues/248)). The mask knew one encoding of the whole
+  value, and an address encodes some characters and not others: `p@ss"w` became `p@ss%22w`, and a
+  form sent `a b` as `a+b`. Such a value from `{{env.*}}`, in the address of a page or a link,
+  reached the model provider and could reach a report. If yours has a space or a special character
+  and appears in an address, consider changing it.
+
 ## [0.43.1] — 2027-01-01
 
 Patch. A secret holding a quote, a backslash or an apostrophe could reach the model provider and the
