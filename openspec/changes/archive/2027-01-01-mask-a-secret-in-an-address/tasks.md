@@ -5,4 +5,4 @@
 - [x] 1.3 Tests on addresses Chromium wrote, and on pages made to backtrack; random secrets through a real browser
 - [x] 1.4 `docs/trust-boundaries.md`, `docs/auth.md`, `AGENTS.md`, the CHANGELOG
 - [x] 1.5 `npm run build`, `npm run typecheck`, `npm test` pass
-- [ ] 1.6 Archive in the same pull request, as its own commit
+- [x] 1.6 Archive in the same pull request, as its own commit
