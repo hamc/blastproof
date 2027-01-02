@@ -5,6 +5,8 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.46.0] — 2027-01-02
+
 ### Added
 
 - **`run --repeat <n>` says how steady a test is**
