@@ -1,5 +1,6 @@
 import type { BudgetSpend } from '../runner/budget.js';
 import type { TestResult } from '../runner/executor.js';
+import { repeatedTests } from './repeated.js';
 
 /** Priority weights: a failing P0 costs three times a failing P2 (design D1). */
 export const WEIGHTS: Record<string, number> = { P0: 3, P1: 2, P2: 1 };
@@ -13,19 +14,33 @@ const DEFAULT_WEIGHT = WEIGHTS.P1!;
  * run-budget) is excluded from the denominator entirely, not counted as a failure
  * — treating it as a failure would replace one lie (the run passed) with a
  * quieter one (the app broke), when neither claim has any evidence behind it
- * (design D4, risk note). Pure — the caller owns all I/O.
+ * (design D4, risk note).
+ *
+ * A test run several times (`--repeat`) is one test, which passed when every run
+ * of it that executed did. Given the share it passed, a test failing once and
+ * then passing four times scored 80, and `--min-score 80` turned a red gate
+ * green by running it again (design run-a-test-n-times, D4).
+ *
+ * 100 means nothing failed. Rounding gave it to 99.7 too, and a large suite then
+ * met `--min-score 100` with a failed test. Pure — the caller owns all I/O.
  */
 export function computeScore(results: TestResult[]): number {
   let total = 0;
   let passed = 0;
+  const weightOf = (priority: string): number => WEIGHTS[priority] ?? DEFAULT_WEIGHT;
   for (const result of results) {
-    if (result.status === 'not-run') continue;
-    const weight = WEIGHTS[result.priority] ?? DEFAULT_WEIGHT;
-    total += weight;
-    if (result.status === 'passed') passed += weight;
+    if (result.status === 'not-run' || result.run) continue;
+    total += weightOf(result.priority);
+    if (result.status === 'passed') passed += weightOf(result.priority);
+  }
+  for (const test of repeatedTests(results)) {
+    if (test.passed + test.failed === 0) continue;
+    total += weightOf(test.priority);
+    if (test.failed === 0) passed += weightOf(test.priority);
   }
   if (total === 0) return 100;
-  return Math.round((100 * passed) / total);
+  const score = Math.round((100 * passed) / total);
+  return results.some((result) => result.status === 'failed') ? Math.min(score, 99) : score;
 }
 
 /**

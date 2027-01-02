@@ -38,6 +38,15 @@ function parsePositiveInt(flag: string): (value: string) => number {
   };
 }
 
+/** More runs than anybody waits for, and a slip of the keyboard short of the thousands. */
+const MAX_REPEAT = 1000;
+
+function parseRepeat(value: string): number {
+  const n = parsePositiveInt('--repeat')(value);
+  if (n > MAX_REPEAT) throw new InvalidArgumentError(`--repeat must be at most ${MAX_REPEAT}`);
+  return n;
+}
+
 /** `--max-duration`: seconds, so a fractional value is fine, but not zero or negative. */
 function parsePositiveNumber(flag: string): (value: string) => number {
   return (value: string) => {
@@ -80,6 +89,11 @@ program
   .option('--base <ref>', 'base git ref for --impacted', 'main')
   .option('--environment <name>', 'run in this named environment of the config (environments:)')
   .option('--url <url>', 'override config base_url for this run only (config file untouched)')
+  .option(
+    '--repeat <n>',
+    'run each test n times on the same code and say how many of its runs passed (n times the model calls, at most 1000)',
+    parseRepeat,
+  )
   .option('--dry-run', 'print the selection plan and exit without launching a browser or calling the LLM')
   .option(
     '--min-score <n>',
@@ -122,6 +136,7 @@ program
       base: string;
       environment?: string;
       url?: string;
+      repeat?: number;
       dryRun?: boolean;
       minScore?: number;
       junit?: string | boolean;
@@ -145,6 +160,7 @@ program
           base: options.base,
           environment: options.environment,
           url: options.url,
+          repeat: options.repeat,
           dryRun: options.dryRun,
           minScore: options.minScore,
           junit: options.junit,

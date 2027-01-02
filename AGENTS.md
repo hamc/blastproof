@@ -22,6 +22,7 @@ Pipeline: `git diff → impact mapping → test generation → agentic execution
 | CI integration | ✅ published to npm and a composite GitHub Action; PR comments still post-MVP |
 | Authentication | ✅ sign in once per run — login journey, captured session, or static headers/cookies |
 | Unclassified-change gate | ✅ `ignore:` globs + `--fail-on-unmapped` for files whose blast radius nobody declared |
+| Steadiness of a test | ✅ `run --repeat <n>`: each test n times on the same code, `MIXED` when it goes both ways. Never a retry: one failed run fails the command |
 | Run budget & deadline | ✅ optional `budget:` (calls/tokens/duration) + matching flags; exhaustion stops the run as **incomplete**, never as a failed test — exits 1 regardless of `--min-score` |
 | SaaS backend, credits, dashboards | ❌ never — local-first BYOK |
 | VS Code extension, Flutter, session replay | ❌ post-MVP |
@@ -78,6 +79,7 @@ src/
     junit.ts        # JUnit XML (CI-compatible)
     json.ts         # the run as one JSON document, for a coding agent or a script
     html.ts         # self-contained HTML report with embedded screenshots
+    repeated.ts     # how each test's runs came out under --repeat, for every report
 ```
 
 ### Conventions

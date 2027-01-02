@@ -136,6 +136,7 @@ it carries:
 | `<failure>` | the reason, and in its text the failing step and [what the browser reported](./running.md#score-and-merge-gating): failed requests, exceptions, console errors |
 | `<property name="warnings">` · `<system-err>` | how many warnings the run printed, and their text |
 | `<property name="recovered_steps">` · `<system-out>` | how many steps passed only after a failed attempt, and on each such test, the step and what failed first ([what counts](./running.md#score-and-merge-gating)) |
+| `<property name="repeat">` · `mixed_tests` | with [`--repeat`](./running.md#how-steady-a-test-is): the runs of each test, and how many tests passed in some and failed in others. Each run is a case of its own, named `… (run 2 of 5)` |
 | `<property name="replayed_steps">` · `model_steps` · `healed_steps` | with [`replay`](./configuration.md#replay--repeating-what-passed-last-time) on: how the run's steps were decided |
 
 Tests with no `routes:` appear as skipped rather than being omitted entirely, so

@@ -1,4 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises';
+import { repeatedTests } from './repeated.js';
 import path from 'node:path';
 import type { ImportedFile } from '../impact.js';
 import type { BudgetSpend } from '../runner/budget.js';
@@ -43,6 +44,8 @@ export interface RunRecord {
   selected?: { file: string; summary: string; priority: string; tags: string[] }[];
   /** Dry run: the worst case, a maximum and not a prediction. */
   maxModelCalls?: number;
+  /** How many times each test was to run, under `--repeat`. */
+  repeat?: number;
   results: TestResult[];
   /** Absent until the tests are selected. */
   skipped?: SkippedCase[];
@@ -98,6 +101,18 @@ export function renderJson(record: RunRecord, exitCode: number | undefined, cwd:
       tokens: spend.callsWithUsage > 0 ? spend.tokens : undefined,
     },
     maxModelCalls: record.maxModelCalls,
+    repeat: record.repeat,
+    // The same tests as in `tests`, which then has one entry for each run.
+    repeated:
+      record.repeat === undefined || record.dryRun
+        ? undefined
+        : repeatedTests(record.results).map(({ file, summary, passed, failed, notRun }) => ({
+            file: relative(file),
+            summary,
+            passed,
+            failed,
+            notRun,
+          })),
     impact: impact && {
       base: impact.base,
       changedFiles: impact.changedFiles,
@@ -125,6 +140,7 @@ export function renderJson(record: RunRecord, exitCode: number | undefined, cwd:
       tags: result.tags,
       role: result.role,
       device: result.device,
+      run: result.run?.number,
       durationMs: result.durationMs,
       failedStep: result.failedStep,
       reason: result.reason,

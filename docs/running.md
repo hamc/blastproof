@@ -21,6 +21,7 @@ Common flags — `blastproof <command> --help` has the full list:
 | `--tag` · `--priority` · `--query` | Select a subset of tests |
 | `--environment <name>` | Run in a named environment of the config — see [`environments`](./configuration.md#environments--one-suite-several-places-to-run) |
 | `--url <url>` | Override `base_url` for this run (e.g. a PR preview) |
+| `--repeat <n>` | Run each test n times on the same code, and say [how steady it is](#how-steady-a-test-is) |
 | `--min-score <n>` | Gate on a weighted score instead of all-must-pass |
 | `--fail-on-unmapped` | Fail when a changed file matches no `routes:` or `ignore:` glob |
 | `--fail-on-authoring` | Fail when a step enters a value but names none, or [a YAML comment cuts it short](./writing-tests.md#quote-a-step-with-a-hash-in-it) (warns by default) |
@@ -80,7 +81,7 @@ blastproof run                   # any failure exits 1 (strict, the default)
 blastproof run --min-score 80    # one failing P2 is tolerated
 ```
 
-`--min-score` **replaces** the all-must-pass rule rather than adding to it. Only executed tests count: filtered and unrouted tests are neither numerator nor denominator, and a run that executed nothing scores 100, so a docs-only PR is never blocked. JUnit carries the score as a `<property name="score">`, and unrouted tests appear as `<skipped/>` so the coverage gap shows up in CI rather than vanishing. The warnings the run prints (uncommitted work, route drift, a step that names no value) are in both reports too: JUnit counts them in `<property name="warnings">` with their text in `<system-err>`, and the HTML report shows them right after the score.
+`--min-score` **replaces** the all-must-pass rule rather than adding to it. Only executed tests count: filtered and unrouted tests are neither numerator nor denominator, and a run that executed nothing scores 100, so a docs-only PR is never blocked. A score is 100 only when nothing failed, so `--min-score 100` is as strict as no flag. JUnit carries the score as a `<property name="score">`, and unrouted tests appear as `<skipped/>` so the coverage gap shows up in CI rather than vanishing. The warnings the run prints (uncommitted work, route drift, a step that names no value) are in both reports too: JUnit counts them in `<property name="warnings">` with their text in `<system-err>`, and the HTML report shows them right after the score.
 
 **The verdict behind that number is pinned, and that is not the same as reproducible.** The model call that decides whether a step passed runs at temperature 0, so the same page and the same expectation are not re-sampled into a different answer — a gate that flips on identical input teaches people to re-run until green, which is worse than no gate. What pinning does not survive: provider-side batching, floating point, and a gateway routing two calls to different providers or quantizations. Expect far less variance, not a guarantee of the same output twice.
 
@@ -109,6 +110,26 @@ That one is a finding: the link to `/login` landed on the home page, and the age
 The calls that *choose* an action, and the one that drafts a test, are deliberately left free — that latitude is what re-resolves a control after a redesign instead of failing on it.
 
 Wiring this into a pipeline, with the gating patterns worth knowing: [Running in CI](./ci.md). The Action is listed on the GitHub Marketplace as [blastproof e2e AI testing](https://github.com/marketplace/actions/blastproof-e2e-ai-testing).
+
+## How steady a test is
+
+A model chooses the actions and judges the page, so the same test on the same code can pass once and fail the next time. Before you trust a test with a merge, or when one failed and you suspect the test, run it several times:
+
+```bash
+blastproof run --query "Guest checks out" --repeat 5
+```
+
+```
+MIXED  4 of 5 passed  P0  Guest checks out  12.4s on average
+```
+
+`MIXED` passed in some runs and failed in others, and each failed run is listed with its step, its reason and its screenshot. `FAIL` failed every time, which points at the application or at the test as written. Five green runs are not proof: a test that fails once in ten passes five in a row more often than not.
+
+- **It is not a retry.** One failed run fails the command. With `--min-score`, a test counts as passed only when every run of it passed.
+- **The application has to be the same each time.** A test that writes data meets what its earlier runs left, and can fail for that alone. Reset the application between runs or repeat tests that only read. The tests run in rounds, the whole selection and then the whole selection again, and a test never runs beside itself.
+- **It costs n times the calls.** n is at most 1000. `--dry-run --repeat 5` shows the ceiling, and a `budget:` covers all the runs together. Runs it stops are counted as not run.
+- **Replay is off**, even when the config turns it on, because a replayed step repeats the saved path instead of asking the model. `--replay` turns it back on.
+- **The login happens once**, so a login journey in `auth:` is not repeated. A test with `auth: false` that signs in is. A test that signs the user out on the server can leave every later run signed out.
 
 ## A run a program can read
 
@@ -150,6 +171,7 @@ The example is shortened: a test also has its steps, and the failed step has the
 - `outcome` is the exit code in a word: `passed`, `failed`, `incomplete` (a budget or the model provider stopped the run) or `error` (exit 2, with the reason in `errors`). With `--min-score` a run can pass with a failed test in it, and a run that selected no test passes with `tests` empty.
 - The file is written as `unfinished` when the run starts and again when it ends, so it does not hold an earlier run's results. A flag the CLI rejects ends the command before that, and leaves the file as it was.
 - With `--dry-run` it has `selected` and `maxModelCalls`, and needs no key and no browser.
+- With `--repeat` it has `repeat` and, in `repeated`, how many runs of each test `passed`, `failed` and were `notRun`. `tests` then has one entry for each run, with its number in `run`.
 - `test --json` has the outcome of the whole command, a draft that failed included, and the tests it ran. The drafts themselves are not in it.
 - A field that does not apply is absent. New fields can appear; `version` goes up when an existing one changes meaning or goes away.
 - Secrets are masked as in the other reports. Screenshots cannot be: `screenshotMayShowSecrets` is there when the run held an `{{env.*}}` value.

@@ -7,7 +7,7 @@ Emit the run as JUnit XML, the format CI systems already know how to render, so 
 ## Requirements
 
 ### Requirement: JUnit XML structure
-The system SHALL emit a single `testsuite` element for the run, carrying `tests`, `failures`, `skipped` and total `time` attributes, containing one `testcase` per test with `classname` set to the repo-relative test file path, `name` set to the test summary, and `time` in seconds.
+The system SHALL emit a single `testsuite` element for the run, carrying `tests`, `failures`, `skipped` and total `time` attributes, containing one `testcase` per test, or per run of it under `--repeat`, with `classname` set to the repo-relative test file path, `name` set to the test summary, and `time` in seconds.
 
 #### Scenario: Passing test emitted as a bare case
 - **WHEN** a test passes
@@ -110,3 +110,10 @@ The JUnit report SHALL carry a suite property `recovered_steps` with the number 
 #### Scenario: A run with none
 - **WHEN** no step is recovered
 - **THEN** the suite has `recovered_steps` 0, and no test case gains a `<system-out>`
+
+### Requirement: Repeated runs in the JUnit report
+Under `--repeat <n>` with n above 1, each run SHALL be a testcase whose name ends with its number, and the suite SHALL carry the properties `repeat` and `mixed_tests`, the number of tests that passed in some runs and failed in others.
+
+#### Scenario: Cases told apart
+- **WHEN** a test runs four times
+- **THEN** the report has four testcases for it, from "(run 1 of 4)" to "(run 4 of 4)"

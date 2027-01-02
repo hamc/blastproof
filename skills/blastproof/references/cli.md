@@ -32,6 +32,7 @@ Executes tests and reports a priority-weighted score.
 | `--environment <name>` | run in this environment of the config's `environments:`; a name it does not define exits 2 |
 | `--url <url>` | override `base_url` for this run; the config file is untouched |
 | `--dry-run` | resolve selection and print it; no browser, no model call |
+| `--repeat <n>` | run each selected test n times on the same code and report how many of its runs passed. At most 1000. It measures a test, it does not retry it: a test with one failed run is a failed test. n times the model calls, so select with `--query` first |
 | `--min-score <n>` | exit 1 below this score; 0–100 |
 | `--junit [path]` | write a JUnit report; the path is optional and defaults to `.blastproof/reports/<session>/junit.xml` |
 | `--html [path]` | write a self-contained HTML report; the path is optional and defaults to `.blastproof/reports/<session>/report.html`. If the run referenced any `{{env.*}}` value, failure screenshots are linked instead of embedded |
@@ -58,6 +59,7 @@ blastproof run --impacted --json
 | `errors` | why it was refused or its gate failed, beyond a failed test |
 | `tests[]` | `status`, and on a failure `failedStep`, `reason`, `browserReported`, `screenshot`, and the failed step's `actions` with their results |
 | `impact` | with `--impacted`: `routes` with `covered`, `unclassifiedFiles` and the routes each `reaches`, `mappingLeavesOut` (a mapped file that other pages import), `testsWithoutRoutes` |
+| `repeated` | with `--repeat`: for each test, how many runs `passed`, `failed` and were `notRun`. `tests` then has one entry per run, numbered by `run`. A test with both passes and failures is unsteady: do not call the application broken, or fixed, on one of its runs |
 | `warnings` | what the run warned about, a secret or a mapping among them |
 | `selected`, `maxModelCalls` | with `--dry-run`: what would run, and its worst case |
 
