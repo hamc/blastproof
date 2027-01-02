@@ -5,6 +5,11 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.43.1] — 2027-01-01
+
+Patch. A secret holding a quote, a backslash or an apostrophe could reach the model provider and the
+reports. Update if one of yours does. Nothing else changes.
+
 ### Security
 
 - **A secret with a quote, a backslash or an apostrophe is masked in a snapshot**
