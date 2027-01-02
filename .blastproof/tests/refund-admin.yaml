@@ -5,4 +5,4 @@ routes: ["/orders"]
 auth: admin
 steps:
   - navigate to /orders
-  - verify the page shows the button "Refund order #BP-1001"
+  - 'verify the page shows the button "Refund order #BP-1001"'

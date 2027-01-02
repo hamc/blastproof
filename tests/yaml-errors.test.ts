@@ -89,7 +89,56 @@ describe('parseYamlOrExplain', () => {
   });
 
   it('parses valid YAML as before', () => {
-    expect(parseYamlOrExplain('a: [1, 2]\n', 'f.yaml')).toEqual({ data: { a: [1, 2] }, warnings: [] });
+    expect(parseYamlOrExplain('a: [1, 2]\n', 'f.yaml')).toEqual({ data: { a: [1, 2] }, cuts: [], warnings: [] });
+  });
+
+  // design say-when-a-comment-cuts-a-step (#261)
+  describe('a sentence a comment cuts short', () => {
+    const SENTENCES = ['summary', 'setup', 'steps', 'verify'];
+    const cuts = (raw: string) => parseYamlOrExplain(raw, 'f.yaml', (keys) => SENTENCES.includes(keys.at(-1)!)).cuts;
+
+    it('is found where the # is glued to the next character, or a double quote is left open', () => {
+      expect(cuts('summary: Order #7\nsteps:\n  - open it\n  - verify "Refund order #BP-1" is shown\n')).toEqual([
+        { field: 'summary', line: 1, column: 16 },
+        { field: 'steps', index: 2, line: 4, column: 26 },
+      ]);
+      expect(cuts('steps:\n  - verify "Order # 5" is shown\r\n  - next\r\n')).toEqual([
+        { field: 'steps', index: 1, line: 2, column: 19 },
+      ]);
+      expect(cuts('steps: [open order #7\n]')).toEqual([{ field: 'steps', index: 1, line: 1, column: 20 }]);
+      expect(cuts('steps:\n  - a step\n    going on #7')).toEqual([{ field: 'steps', index: 1, line: 3, column: 14 }]);
+    });
+
+    it('is found in an auth recipe, under a role too', () => {
+      expect(cuts('auth:\n  steps:\n    - open #7\n  roles:\n    admin:\n      verify: sees #8\n')).toEqual([
+        { field: 'steps', index: 1, line: 3, column: 12 },
+        { field: 'verify', line: 6, column: 20 },
+      ]);
+    });
+
+    it('is not a comment somebody meant, a quoted value, a # inside a word, or another field', () => {
+      expect(
+        cuts(
+          [
+            'summary: A test # about carts',
+            'priority: P0 #high',
+            'steps: #all of them',
+            '  - fill the note field   # runs',
+            '  - fill it with x #',
+            '  - fill it with y ## note',
+            '  - fill it with z ##note',
+            '  - "verify order #7"',
+            "  - 'verify \"order #7\"' #quoted",
+            '  - open /#/login and C# code',
+            '  - |',
+            '    verify order #7',
+            '  #- verify the old thing',
+            '  - last',
+            '#end',
+          ].join('\n'),
+        ),
+      ).toEqual([]);
+    });
   });
 
   it('a BOM and an error at the end of the input are located as the library does', () => {
@@ -165,5 +214,69 @@ describe('a test file', () => {
     expect(out.join('\n')).toMatch(/Invalid YAML in .*broken\.yaml at line \d+, column \d+/);
     expect(out.join('\n')).not.toContain(SECRET);
     expect(texts.join('\n')).not.toContain(SECRET);
+  });
+});
+
+describe('a sentence a comment cuts short, as reported (#261)', () => {
+  let dir: string;
+  beforeEach(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), 'bp-cut-'));
+    await mkdir(path.join(dir, '.blastproof', 'tests'), { recursive: true });
+    await writeFile(path.join(dir, '.blastproof', 'config.yaml'), 'base_url: http://localhost:1\n');
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const test = (steps: string) => writeFile(path.join(dir, '.blastproof', 'tests', 't.yaml'), `summary: Refund\n${steps}`);
+
+  it('a dry run shows the step as read, and passes', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await test('setup:\n  - open #1\nsteps:\n  - verify the button "Refund order #BP-1001"\n');
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true })).toBe(0);
+    const printed = error.mock.calls.flat().join('\n');
+    expect(printed).toContain('setup step 1, line 3:\n      open\n');
+    expect(printed).toContain('step 1, line 5:\n      verify the button "Refund order\n');
+  });
+
+  it('--fail-on-authoring refuses it, and nothing when there is none', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await test('steps:\n  - verify order #7\n');
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true, failOnAuthoring: true })).toBe(1);
+    expect(error.mock.calls.flat().join('\n')).toContain('--fail-on-authoring: 1 text(s) are cut short by a YAML comment.');
+    await test("steps:\n  - 'verify order #7'\n");
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true, failOnAuthoring: true })).toBe(0);
+  });
+
+  it("only the test's own text is looked at, and a value it references is masked", async () => {
+    vi.stubEnv('BP_CUT_PW', SECRET);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    await test(`verify: total is #42\nnotes:\n  steps:\n    - old #12\nsteps:\n  - open the page\n`);
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true, failOnAuthoring: true })).toBe(0);
+    await test(`steps:\n  - fill the code with {{env.BP_CUT_PW}}\n  - fill the password with ${SECRET} #1x\n`);
+    expect(await runCommand({ cwd: dir, tags: [], dryRun: true, json: 'o.json' })).toBe(0);
+    vi.unstubAllEnvs();
+    const printed = error.mock.calls.flat().join('\n') + (await readFile(path.join(dir, 'o.json'), 'utf8'));
+    expect(printed).toContain('fill the password with [redacted BP_CUT_PW]');
+    expect(printed).not.toContain(SECRET);
+  });
+
+  it('a config is located and not quoted', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await writeFile(
+      path.join(dir, '.blastproof', 'config.yaml'),
+      `base_url: http://localhost:1\nauth:\n  steps:\n    - fill the password with ${SECRET} #1x\n` +
+        '  roles:\n    admin:\n      steps: [log in]\n      verify: sees #8\n' +
+        'environments:\n  ci:\n    base_url: http://localhost:2\n    auth:\n      steps: [open #9\n        ]\n',
+    );
+    await loadConfig(dir);
+    const printed = warn.mock.calls.flat().join('\n');
+    expect(printed.match(/at line \d+/g)).toEqual(['at line 4', 'at line 8', 'at line 13']);
+    expect(printed).toContain('config.yaml at line 4, column');
+    expect(printed).toContain('"steps" text before it is cut short');
+    expect(printed).not.toContain(SECRET);
   });
 });

@@ -117,6 +117,17 @@ Non-fatal by default — `--fail-on-authoring` turns it into exit 1 for teams en
 
 **The warning reads English only.** A suite written in another language runs exactly as well but is not inspected, and prints no warning saying so — silence from this check means "nothing found in English", never "this suite is clean". The runner's refusal has no such limit: it compares text rather than parsing grammar, so a suite in any language is still held to the rule at run time.
 
+## Quote a step with a hash in it
+
+In YAML a space and `#` start a comment, in an unquoted value too. A step that names an order, a ticket or an issue loses everything from there on:
+
+```yaml
+- verify the button "Refund order #BP-1001" is shown     # read as: verify the button "Refund order
+- 'verify the button "Refund order #BP-1001" is shown'   # read whole
+```
+
+Nothing in the file is invalid, so the cut step would run, and could pass on a page with another order. `run` warns with the text that is left, and `--fail-on-authoring` turns it into exit 1. It tells a cut from a comment you meant by the `#` touching the next character, or by a double quote left open, so `- fill the note field   # a comment` is quiet. A cut like `order # 1001`, with no open quote, is not noticed.
+
 ## Does this fit your application?
 
 Three questions. The first one decides most cases.

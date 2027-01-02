@@ -60,3 +60,10 @@ When `.blastproof/config.yaml` is not valid YAML, loading it SHALL fail with a m
 #### Scenario: A value read as a tag
 - **WHEN** a value in the configuration starts with `!`, so the parser reads it as an unknown tag
 - **THEN** a warning names the file, the line and the column, and the value appears in no console output
+
+### Requirement: Config text cut short by a comment is located
+When a YAML comment cuts short an unquoted `steps` or `verify` text in the configuration, by the same signs as in a test file, loading it SHALL warn with the file, the line, the column and the field, and SHALL NOT quote text from the file.
+
+#### Scenario: A login step with a password
+- **WHEN** `auth.steps` holds `fill the password with hunter2 #1x`, unquoted
+- **THEN** the warning names the line, the column and `steps`, and holds no part of the step

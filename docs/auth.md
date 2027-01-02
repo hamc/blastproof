@@ -243,7 +243,7 @@ summary: An admin can refund an order
 auth: admin
 steps:
   - navigate to /orders
-  - verify the page shows the button "Refund order #BP-1001"
+  - 'verify the page shows the button "Refund order #BP-1001"'
 ```
 
 - Each role is a recipe of its own, with one of the three strategies and its own

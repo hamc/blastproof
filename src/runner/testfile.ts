@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { z } from 'zod';
 import { deviceSchema } from '../config.js';
-import { parseYamlOrExplain } from '../yaml.js';
+import { parseYamlOrExplain, type CutText } from '../yaml.js';
 
 export const TESTS_RELATIVE_DIR = path.join('.blastproof', 'tests');
 
@@ -46,6 +46,8 @@ export interface TestFile {
    * (design upload-a-file-the-test-declares, D2). Absent when it declares none.
    */
   files?: DeclaredFile[];
+  /** Where a YAML comment cut a sentence short (design say-when-a-comment-cuts-a-step). Absent when none did. */
+  cuts?: CutText[];
 }
 
 /** A `files:` entry: the path as the test wrote it, which the model names, and the checked file it resolves to. */
@@ -67,6 +69,11 @@ function formatIssues(error: z.ZodError): string {
     .join('\n');
 }
 
+/** A test's own text. The schema drops every other key, so nothing under one runs. */
+function isTestSentence(keys: readonly string[]): boolean {
+  return keys.length === 1 && ['summary', 'setup', 'steps'].includes(keys[0]!);
+}
+
 /** Parses and validates a single YAML test file. Throws TestFileError naming file and field. */
 export async function parseTestFile(filePath: string, root?: string): Promise<TestFile> {
   let raw: string;
@@ -77,9 +84,11 @@ export async function parseTestFile(filePath: string, root?: string): Promise<Te
   }
 
   let data: unknown;
+  let cuts: CutText[] = [];
   try {
-    const parsed = parseYamlOrExplain(raw, filePath);
+    const parsed = parseYamlOrExplain(raw, filePath, isTestSentence);
     data = parsed.data;
+    cuts = parsed.cuts;
     for (const warning of parsed.warnings) console.warn(`warning: ${warning}`);
   } catch (error) {
     throw new TestFileError((error as Error).message);
@@ -91,8 +100,9 @@ export async function parseTestFile(filePath: string, root?: string): Promise<Te
   }
 
   const { files, ...fields } = result.data;
-  if (files === undefined) return { path: filePath, ...fields };
-  return { path: filePath, ...fields, files: await checkFiles(files, filePath, root ?? projectRootOf(filePath)) };
+  const test: TestFile = { path: filePath, ...fields, ...(cuts.length > 0 ? { cuts } : {}) };
+  if (files === undefined) return test;
+  return { ...test, files: await checkFiles(files, filePath, root ?? projectRootOf(filePath)) };
 }
 
 /**

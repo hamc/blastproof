@@ -5,6 +5,19 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Added
+
+- **A step cut short by a YAML comment is reported**
+  ([#261](https://github.com/hamc/blastproof/issues/261)). In YAML ` #` starts a comment in an unquoted
+  value too, so `verify the button "Refund order #BP-1001"` ran as `verify the button "Refund order`, and
+  the order number was never checked. `run` now warns with the text that is left. The fix is to quote the
+  whole step. The same is reported, by line and column, for `auth` steps and `verify` in the config.
+
+### Changed
+
+- **`--fail-on-authoring` also fails on a step cut short this way.** A suite that passes this gate today
+  can fail it after the update, if it has such a step.
+
 ## [0.44.2] — 2027-01-02
 
 Patch. A test could fail because the model called the right button by the text on it. Nothing else

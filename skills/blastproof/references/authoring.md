@@ -119,6 +119,11 @@ Content a page adds only once it is scrolled to, the rest of a list, is reached
 by the agent scrolling to the last element shown, a check included, so a step
 says what it expects to find there and does not need to say "scroll".
 
+Quote a whole step that has ` #` in it, as in `- 'verify the order "#BP-1001" is
+shown'`. Unquoted, YAML reads a comment from there and the rest of the step is
+lost: `verify the button "Refund order #BP-1001"` runs as `verify the button
+"Refund order`. `run` warns when it finds one.
+
 `routes:` compares by exact string equality — `/cart` and `/cart/` are different routes. A test declaring a route that no `routes:` mapping in `config.yaml` declares gets a warning, because it contributes nothing to `--impacted` selection.
 
 Tests live in `.blastproof/tests/*.yaml`. Only `.yaml` and `.yml` are discovered, which is why templates ship as `.yaml.example`.
