@@ -5,6 +5,11 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+## [0.44.1] — 2027-01-02
+
+Patch. A secret of some 6 KB or more could be printed by an error. Update if you use one. Nothing
+else changes.
+
 ### Security
 
 - **A long secret is masked, and never printed by an error**
