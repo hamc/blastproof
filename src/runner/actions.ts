@@ -233,8 +233,14 @@ export function bindTarget(action: AgentAction, refs: ReadonlyMap<string, Snapsh
     const said = [target.role ?? '(no role)', target.name === undefined ? '' : `"${target.name}"`]
       .filter(Boolean)
       .join(' ');
+    // The ref may be the right one and only the words wrong, such as the text
+    // on a button whose name differs. Told just to look for another ref, a
+    // model repeated itself until the step failed (#258).
+    const answer = shown === undefined ? `role "${element.role}" and no name` : `role "${element.role}" and name "${shown}"`;
     throw new ActionError(
-      `refused: ref ${ref} is ${describeElement(element)}, not ${said}, so nothing was done. ${fix}`,
+      `refused: ref ${ref} is ${describeElement(element)}, not ${said}, so nothing was done. ` +
+        `If that is the element you mean, answer with the same ref, ${answer}. ` +
+        'If not, use the [ref=…] on the line of the element you mean in the current snapshot.',
     );
   }
   return { ...action, target: { ref, role: element.role, name: shown } };

@@ -5,6 +5,14 @@ while it is pre-1.0, a minor bump may change existing behaviour and a patch neve
 
 ## [Unreleased]
 
+### Fixed
+
+- **A refused target says which name to use**
+  ([#258](https://github.com/hamc/blastproof/issues/258)). On a button whose accessible name is "Login"
+  and whose text is "Log in", a model could pick the right button, call it "Log in", and be refused
+  until the step failed. The refusal only told it to look for another element. It now also gives the
+  role and name to answer with if the element is the right one.
+
 ## [0.44.1] — 2027-01-02
 
 Patch. A secret of some 6 KB or more could be printed by an error. Update if you use one. Nothing

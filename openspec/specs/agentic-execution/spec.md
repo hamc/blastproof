@@ -48,7 +48,7 @@ The model SHALL be instructed that an action reported as obstructed means an ele
 ### Requirement: Live element resolution
 The executor SHALL resolve a target element by the ref the current accessibility snapshot gave it, on every action attempt, and SHALL NOT persist refs or selectors between actions, steps or runs. A ref SHALL resolve to the element it was read from or to nothing: there SHALL be no search by role, name or text, no substring match and no first hit. The configured browser timeout SHALL bound navigation and how long a resolved element is waited on to become actionable, so that a slow application is waited for rather than retried at.
 
-The role and accessible name the model gives SHALL be compared with those the snapshot shows for that ref, the name normalised for case and runs of whitespace, or with the element's inline text where it has no name. A disagreement, or a target with no role, SHALL be refused as one failed attempt, naming what the model said and what the ref is.
+The role and accessible name the model gives SHALL be compared with those the snapshot shows for that ref, the name normalised for case and runs of whitespace, or with the element's inline text where it has no name. A disagreement, or a target with no role, SHALL be refused as one failed attempt, naming what the model said and what the ref is, and giving the role and name to answer with if the ref is the element meant.
 
 A ref that resolves to nothing, because the page changed since the snapshot, SHALL fail the attempt at once with that reason, and the next iteration SHALL read a fresh snapshot.
 
@@ -99,6 +99,14 @@ A ref that resolves to nothing, because the page changed since the snapshot, SHA
 #### Scenario: A stale ref fails fast
 - **WHEN** the element a ref was read from has been replaced or navigated away from
 - **THEN** the attempt fails within milliseconds saying the page changed since the snapshot, rather than waiting out the browser timeout
+
+#### Scenario: A refusal gives the name to answer with
+- **WHEN** the snapshot shows `button "Login" [ref=e1]: exit_to_app Log in`, and the model gives ref `e1` with the name `Log in`
+- **THEN** nothing is clicked, and the refusal says to answer with the same ref, role "button" and name "Login" if that is the element meant
+
+#### Scenario: A refusal over an element with no name
+- **WHEN** the model gives a name for a ref whose line has neither a name nor inline text
+- **THEN** the refusal says to answer with its role and no name
 
 ### Requirement: Supported actions
 The executor SHALL support the actions `navigate`, `click`, `fill`, `press`, `select`, `hover`, `scroll`, `upload`, `assert`, `done`, and `fail`, mapping them to Playwright operations on the element the ref of its snapshot line names. Action payloads SHALL have `{{env.*}}` placeholders substituted at the moment the action is performed, and `navigate` SHALL be bounded by the allowed origins.

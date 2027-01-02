@@ -351,6 +351,26 @@ describe('bindTarget: the model names a ref, and the ref decides the element', (
     );
   });
 
+  it('says what to answer when the ref is the right one and only the words are wrong (#258)', () => {
+    // Juice Shop's login form, as AI mode prints it.
+    const shop = indexRefs(
+      [
+        '- button "Login" [ref=e1]: exit_to_app Log in',
+        '- button "Login with Google" [ref=e2]: Log in with Google',
+        '- button [ref=e3]:',
+        '  - img "PayPal" [ref=e4]',
+        '  - text: Pay',
+      ].join('\n'),
+    );
+    const at = (ref: string, name: string) => () => bindTarget(click({ ref, role: 'button', name }), shop);
+    expect(at('e1', 'Log in')).toThrow(
+      'If that is the element you mean, answer with the same ref, role "button" and name "Login". If not, use the [ref=…]',
+    );
+    expect(at('e2', 'Log in')).toThrow('role "button" and name "Login with Google"');
+    expect(at('e3', 'Pay')).toThrow('role "button" and no name');
+    expect(at('e1', 'Login')().target?.ref).toBe('e1');
+  });
+
   it('leaves an action without a target alone, and treats an empty target as none', () => {
     const press: AgentAction = { action: 'press', value: 'Escape', reasoning: '' };
     expect(bindTarget(press, refs)).toEqual({ ...press, target: undefined });
