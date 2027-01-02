@@ -58,6 +58,7 @@ function browserDouble(): unknown {
       return {
         newPage: async () => ({
           setDefaultTimeout: () => {},
+          url: () => 'http://localhost:4173/',
           // The capture's two page reads (design carry-the-whole-session, D2/D3): nothing to repair, no session storage.
           evaluate: async (fn: { name: string }) =>
             fn.name === 'readFalsyRecords' ? { origin: 'null', databases: [] } : { origin: 'null', items: [] },
@@ -142,7 +143,21 @@ describe('runCommand authentication', () => {
     );
     expect(await runCommand({ cwd: dir, tags: [], environment: 'staging' })).toBe(EXIT_OK);
     const cached = await readFile(path.join(dir, '.blastproof', '.auth-state.json'), 'utf8');
-    expect(JSON.parse(cached)).toEqual({ ...CAPTURED, environment: 'staging' });
+    expect(JSON.parse(cached)).toEqual({
+      ...CAPTURED,
+      // The double's page is always there, another origin than this environment's.
+      endedOn: 'http://localhost:4173/',
+      signedInFor: 'https://staging.example.com',
+      environment: 'staging',
+    });
+  });
+
+  it('says why a cached session was dropped, and signs in again', async () => {
+    await writeProject({ 'a.yaml': AUTHED });
+    await writeFile(path.join(dir, '.blastproof', 'config.yaml'), `${AUTH_CONFIG}  cache: true\n  verify: signed in\n`);
+    await writeFile(path.join(dir, '.blastproof', '.auth-state.json'), JSON.stringify(CAPTURED));
+    await runCommand({ cwd: dir, tags: [] });
+    expect(out()).toContain('The cached session was not used: it does not say which page to verify it on. Signing in again.');
   });
 
   it('gives an auth: false test an empty context', async () => {
@@ -435,8 +450,8 @@ auth:
   it('counts each needed login and its verify in the dry run ceiling', async () => {
     await write({ 'a.yaml': as('support') });
     expect(await runCommand({ cwd: dir, tags: [], dryRun: true })).toBe(EXIT_OK);
-    // Two one-step lists at 21, plus verify judged twice, 3 attempts each.
-    expect(out()).toContain('up to 48 model call(s) for this selection, including the login journey');
+    // Two one-step lists at 21, plus verify: 3 attempts on the login's page, 4 in a new context.
+    expect(out()).toContain('up to 49 model call(s) for this selection, including the login journey');
   });
 
   it('charges verify for the calls a first judge adds', async () => {
@@ -448,8 +463,22 @@ auth:
     };
     const judged = `${ROLES_CONFIG}first_judge:\n  model: a/decision-model\n`;
     const verify = '      verify: the support desk is shown\n';
-    // Judged twice, 3 attempts each, and two calls an attempt.
-    expect((await ceiling(judged)) - (await ceiling(judged.replace(verify, '')))).toBe(12);
+    // Seven judgments, and two calls each.
+    expect((await ceiling(judged)) - (await ceiling(judged.replace(verify, '')))).toBe(14);
+  });
+
+  it('charges a cached session, and one with no login, for verifying it', async () => {
+    const ceiling = async (config: string, role: string): Promise<string> => {
+      logs.length = 0;
+      await write({ 'a.yaml': as(role) }, config);
+      expect(await runCommand({ cwd: dir, tags: [], dryRun: true })).toBe(EXIT_OK);
+      return /up to (.*) \(a maximum/.exec(out())![1]!;
+    };
+    const cached = ROLES_CONFIG.replace('is shown\n', 'is shown\n      cache: true\n');
+    expect(await ceiling(cached, 'support')).toContain('53 model call(s)'); // 49, and 4 for the cached session
+    expect(await ceiling(ROLES_CONFIG, 'admin')).toBe('21 model call(s) for this selection');
+    const verified = ROLES_CONFIG.replace('X-Role: admin }', 'X-Role: admin }\n      verify: the admin menu is shown');
+    expect(await ceiling(verified, 'admin')).toBe('25 model call(s) for this selection, including verifying a session no login made');
   });
 
   const CACHED = ROLES_CONFIG.replace('steps: [sign in as a shopper]', 'steps: [sign in as a shopper]\n  cache: true').replace(
@@ -501,6 +530,19 @@ auth:
       expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
       const { mask } = executeTestMock.mock.calls.at(-1)![2] as { mask: (text: string) => string };
       expect(mask('saw desk-pass-1')).toBe('saw [redacted BLASTPROOF_T_SUPPORT]');
+    });
+
+    it('masks a variable only verify names, and stops when it is not set', async () => {
+      const config = ROLES_CONFIG.replace('X-Role: admin }', 'X-Role: admin }\n      verify: the page shows {{env.BLASTPROOF_T_ADMIN}}');
+      await write({ 'a.yaml': AUTHED }, config);
+      process.env.BLASTPROOF_T_ADMIN = 'boss@corp.dev';
+      expect(await runCommand({ cwd: dir, tags: [] })).toBe(EXIT_OK);
+      const { mask } = executeTestMock.mock.calls.at(-1)![2] as { mask: (text: string) => string };
+      expect(mask('Hello boss@corp.dev')).toBe('Hello [redacted BLASTPROOF_T_ADMIN]');
+
+      delete process.env.BLASTPROOF_T_ADMIN;
+      await write({ 'a.yaml': as('admin') }, config);
+      await expect(runCommand({ cwd: dir, tags: [] })).rejects.toThrow(/^role "admin": Environment variable BLASTPROOF_T_ADMIN/);
     });
 
     it('needs a role\'s variables only when the role is needed, and then names it', async () => {

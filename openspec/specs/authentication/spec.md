@@ -64,8 +64,8 @@ The selected set is the one the run will execute, after filters and after `--imp
 - **THEN** the CLI exits with code 2 and an error naming the path, as before
 
 #### Scenario: Verification follows the login
-- **WHEN** `auth.verify` is configured and no login was performed
-- **THEN** nothing is verified, because there is no session to verify
+- **WHEN** `auth.verify` is configured and no selected test wants the session
+- **THEN** nothing is verified, because no session was established
 
 #### Scenario: Planner reaches authenticated pages
 - **WHEN** a draft is generated for a route that requires a session
@@ -86,7 +86,7 @@ A test SHALL be able to run unauthenticated by declaring `auth: false`, receivin
 - **THEN** that test runs in an empty context and can exercise the login flow itself
 
 ### Requirement: Verification
-When a recipe signs in with `steps` and has a `verify`, the system SHALL check that expectation against the page after the login journey and SHALL treat a negative result as an authentication failure.
+When a recipe has a `verify`, the system SHALL check that expectation before any test runs, whichever strategy the recipe uses, and SHALL treat a negative result as an authentication failure, save for a cached session, which is replaced. After a login journey it SHALL be judged on the page the journey ended on.
 
 #### Scenario: Verification passes
 - **WHEN** `auth.verify` expects a signed-in indicator and it is present
@@ -95,6 +95,10 @@ When a recipe signs in with `steps` and has a `verify`, the system SHALL check t
 #### Scenario: Verification fails
 - **WHEN** the credentials are wrong and `auth.verify` is not satisfied
 - **THEN** the run stops before executing any test, with an error stating that authentication failed and why
+
+#### Scenario: A captured session that has expired
+- **WHEN** a recipe with `storage_state` has a `verify` and the page opened with that session does not satisfy it
+- **THEN** the CLI exits 2 before any test runs, and the error names the strategy, the page judged and the reason
 
 ### Requirement: Authentication failure aborts the run
 A failed authentication SHALL abort with exit code 2 before any test executes, SHALL NOT be reported as failing tests, and SHALL NOT contribute to the score.
@@ -115,7 +119,7 @@ A captured storage state SHALL be written under `.blastproof/`, SHALL be git-ign
 - **THEN** the substituted password appears nowhere in the output
 
 ### Requirement: Session caching is opt-in
-The system SHALL re-authenticate on every run unless `auth.cache` is enabled, in which case a previously captured state SHALL be reused when present, its session storage included.
+The system SHALL re-authenticate on every run unless `auth.cache` is enabled on a recipe with `steps`, in which case a previously captured state SHALL be reused when present, its session storage included. With a `verify`, it SHALL be reused only when it satisfies it; otherwise the system SHALL say why it was not used, sign in again and replace it.
 
 #### Scenario: Default re-authenticates
 - **WHEN** `auth.cache` is not set and a state file from an earlier run exists
@@ -124,6 +128,18 @@ The system SHALL re-authenticate on every run unless `auth.cache` is enabled, in
 #### Scenario: Caching reuses the session
 - **WHEN** `auth.cache` is enabled and a previously captured state exists
 - **THEN** no login journey is executed and the stored session is used, session storage included
+
+#### Scenario: A cached session that has expired
+- **WHEN** `auth.cache` is enabled and the cached session does not satisfy `auth.verify`
+- **THEN** the login journey runs, its session replaces the cached one, and the run proceeds to the tests
+
+#### Scenario: The application moved to another address
+- **WHEN** a session was cached with one `base_url` and the next run uses another
+- **THEN** `verify` is judged on the new one, or, when the login ended on another origin, the system signs in again
+
+#### Scenario: A stop while a cached session is checked
+- **WHEN** the run's budget ends during that judgment
+- **THEN** the run ends as incomplete, and no login is attempted
 
 ### Requirement: The captured session is the whole session
 A session captured by `auth.steps` SHALL hold the cookies, local storage and IndexedDB of the browser it signed in with, and the session storage of the origin the login ended on. Every context seeded with it SHALL start with all of them. A key or value the browser automation library fails to capture SHALL be recovered from the page the login ended on, so the state restores as it was.
@@ -149,7 +165,7 @@ A session captured by `auth.steps` SHALL hold the cookies, local storage and Ind
 - **THEN** the key is not written back
 
 ### Requirement: The sign-in is verified where it is used
-When `auth.verify` is configured, the system SHALL, after the login passes it, judge it again on the page the login ended on, in a new context seeded only with the captured session. A negative result SHALL be an authentication failure whose message says the session did not survive capture.
+When `auth.verify` is configured, the system SHALL judge it in a new context seeded only with the session the tests will use. The page SHALL be the one the login ended on, for a login journey and for a session it cached, and otherwise `auth.verify_at`, or `base_url` without one. A negative answer SHALL be asked once more on a freshly settled page before it counts. A page outside the allowed origins SHALL NOT be read, and SHALL count as not signed in.
 
 #### Scenario: A session that does not survive capture
 - **WHEN** the login passes `auth.verify` and a context seeded with the captured session is not signed in
@@ -163,6 +179,26 @@ When `auth.verify` is configured, the system SHALL, after the login passes it, j
 - **WHEN** `auth.verify` is not configured
 - **THEN** no second judgment is made
 
+#### Scenario: A page the recipe names
+- **WHEN** a recipe with `headers` has a `verify` and `verify_at: /account`
+- **THEN** `verify` is judged on `/account` of `base_url`'s origin, opened with those headers
+
+#### Scenario: A page still rendering
+- **WHEN** the first judgment is negative and the page then shows the user signed in
+- **THEN** the second judgment passes and the run proceeds
+
+#### Scenario: A redirect to an undeclared origin
+- **WHEN** the page opened with the session redirects to an origin that is not allowed
+- **THEN** its content reaches no model, and the reason names the origin and nothing else of the address
+
+#### Scenario: A secret the verification names
+- **WHEN** `verify` names `{{env.ADMIN_EMAIL}}` beside any strategy, and the page shows its value
+- **THEN** the model reads the label in both, and never the value
+
+#### Scenario: A page with nothing to judge
+- **WHEN** a recipe has `verify_at` with no `verify`, or beside `steps`
+- **THEN** the CLI exits with code 2 and an error saying where `verify_at` applies
+
 ### Requirement: A cached session belongs to its environment
 A session cached by `auth.cache` SHALL record the named environment it was captured in, or that there was none, and SHALL be reused only by a run in the same one. Any other run SHALL sign in again and replace it.
 
@@ -171,7 +207,7 @@ A session cached by `auth.cache` SHALL record the named environment it was captu
 - **THEN** the login is performed, and staging's session is not used
 
 ### Requirement: Named roles
-The `auth` section SHALL accept an optional `roles` map from a name to a recipe, each held to exactly one strategy, with its own `verify` and `cache`. The recipe at the top of the section is the default session and MAY be absent when at least one role is defined. A test SHALL run with the session its `auth` field names, and SHALL NOT be given another's.
+The `auth` section SHALL accept an optional `roles` map from a name to a recipe, each held to exactly one strategy, with its own `verify`, `verify_at` and `cache`. The recipe at the top of the section is the default session and MAY be absent when at least one role is defined. A test SHALL run with the session its `auth` field names, and SHALL NOT be given another's.
 
 #### Scenario: Roles without a default session
 - **WHEN** `auth` defines only `roles` and a selected test names none
@@ -182,8 +218,12 @@ The `auth` section SHALL accept an optional `roles` map from a name to a recipe,
 - **THEN** the CLI exits with code 2, asking for one auth strategy
 
 #### Scenario: A verify nothing judges
-- **WHEN** a recipe with `storage_state`, `headers` or `cookies` has a `verify`
-- **THEN** a warning names the recipe and says it is not checked
+- **WHEN** `auth` has a `verify`, `roles`, and no strategy of its own
+- **THEN** the CLI exits with code 2, since there is no session for it to judge
+
+#### Scenario: A role whose session is another user's
+- **WHEN** a role with `storage_state` has a `verify` naming what only it sees, and the file holds another user's session
+- **THEN** the CLI exits with code 2, the error names the role, and no test runs
 
 ### Requirement: One sign-in per role
 A run SHALL sign in once for each session its selected tests need, before the first test, and SHALL NOT sign in as a role no selected test names. The credentials of every role SHALL be masked, whether or not the role is used, and an unset variable SHALL stop the run only when a needed session references it. The run SHALL show the role each test ran as.

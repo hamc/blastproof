@@ -21,6 +21,8 @@ import { BudgetExhaustedError, ProviderRefusedError } from '../src/runner/budget
 import { SecretsMask } from '../src/runner/env.js';
 
 const CAPTURED: StorageState = { cookies: [{ name: 'session', value: 'abc' }], origins: [] };
+/** As the cache keeps it: beside the page every double's login ends on. */
+const CACHED = { ...CAPTURED, endedOn: '/account' };
 
 /**
  * A page's `evaluate` as a capture calls it: the falsy-record read finds an empty
@@ -273,6 +275,7 @@ function options(auth: AuthConfig, brain: AgentBrain = stubBrain(), browser?: Br
     // what keeps that requirement cheap. Tests that care about a specific value
     // override it by spreading `...options(...)` and setting `timeoutMs` after.
     timeoutMs: 30_000,
+    onStaleSession: (_why: string) => {},
   };
 }
 
@@ -689,7 +692,7 @@ describe('authenticate: caching', () => {
     await authenticate(options({ steps: ['sign in'], cache: true }));
 
     const written = await readFile(path.join(dir, AUTH_STATE_RELATIVE_PATH), 'utf8');
-    expect(JSON.parse(written)).toEqual(CAPTURED);
+    expect(JSON.parse(written)).toEqual(CACHED);
   });
 });
 
@@ -699,7 +702,7 @@ describe('authenticate: a cached session belongs to its environment', () => {
 
   it('records the environment and reuses the session only there', async () => {
     await authenticate({ ...options(cached), environment: 'staging' });
-    expect(JSON.parse(await readFile(file(), 'utf8'))).toEqual({ ...CAPTURED, environment: 'staging' });
+    expect(JSON.parse(await readFile(file(), 'utf8'))).toEqual({ ...CACHED, environment: 'staging' });
 
     const same = fakeBrowser();
     const session = await authenticate({ ...options(cached, stubBrain(), same.browser), environment: 'staging' });
@@ -737,7 +740,7 @@ describe('authenticate: cached sessions of several roles', () => {
     // Nothing of the admin's is the default's, or support's.
     expect((await signIn({})).logins).toBe(1);
     expect((await signIn({ role: 'support' })).logins).toBe(1);
-    expect(await cacheFile()).toEqual({ ...CAPTURED, roles: { admin: CAPTURED, support: CAPTURED } });
+    expect(await cacheFile()).toEqual({ ...CACHED, roles: { admin: CACHED, support: CACHED } });
 
     for (const extra of [{}, { role: 'admin' }, { role: 'support' }]) {
       const again = await signIn(extra);
@@ -749,7 +752,7 @@ describe('authenticate: cached sessions of several roles', () => {
   it('drops every role when the environment changes', async () => {
     await signIn({ role: 'admin' });
     await signIn({ role: 'support', environment: 'staging' });
-    expect(await cacheFile()).toEqual({ environment: 'staging', roles: { support: CAPTURED } });
+    expect(await cacheFile()).toEqual({ environment: 'staging', roles: { support: CACHED } });
     expect((await signIn({ role: 'admin', environment: 'staging' })).logins).toBe(1);
   });
 });
@@ -833,7 +836,7 @@ describe('the whole session (carry-the-whole-session)', () => {
     const { browser } = recordingBrowser();
 
     const error = await authenticate(
-      options({ steps: ['sign in'], verify: 'signed in', cache: false }, judgingBrain([true, false]), browser),
+      options({ steps: ['sign in'], verify: 'signed in', cache: false }, judgingBrain([true, false, false]), browser),
     ).catch((e: unknown) => e);
 
     expect(error).toBeInstanceOf(AuthError);
@@ -913,5 +916,329 @@ describe('seedContext', () => {
     await seedContext(context, { storageState: CAPTURED, sessionStorage });
 
     expect(seeds).toEqual([{ ...sessionStorage, marker: SESSION_SEEDED_MARKER }]);
+  });
+});
+
+describe('verify, for every session (judge-verify-for-every-session)', () => {
+  const BASE = 'http://localhost:4173';
+  const file = () => path.join(dir, AUTH_STATE_RELATIVE_PATH);
+
+  /** Contexts as created, each page landing where `land` sends the address it opens. */
+  function visitingBrowser(land: (url: string) => string = (url) => url, refuse: Partial<Record<'restore' | 'open', string>> = {}) {
+    const contexts: { options: Record<string, unknown>; visited: string[]; closed: boolean }[] = [];
+    /** What a test needs to change or count under a page already open. */
+    const live = { go: (_url: string) => {}, settles: 0 };
+    const browser: BrowserLike = {
+      async newContext(options = {}) {
+        const seeded = Object.keys(options).length > 0;
+        if (seeded && refuse.restore) throw new Error(refuse.restore);
+        const record = { options, visited: [] as string[], closed: false };
+        contexts.push(record);
+        let current = 'about:blank';
+        live.go = (url) => {
+          current = url;
+        };
+        return {
+          async newPage() {
+            return {
+              goto: async (url: string) => {
+                if (seeded && refuse.open) throw new Error(refuse.open);
+                record.visited.push(url);
+                // A login, in these doubles, ends on the account page.
+                current = seeded ? land(url) : `${BASE}/account?welcome=1`;
+              },
+              url: () => current,
+              waitForLoadState: async () => {
+                live.settles++;
+              },
+              keyboard: { press: async () => {} },
+              screenshot: async () => undefined,
+              evaluate: fakeEvaluate(),
+            } as never;
+          },
+          storageState: async () => CAPTURED,
+          addInitScript: async () => {},
+          async close() {
+            record.closed = true;
+          },
+        };
+      },
+    };
+    return { browser, contexts, live };
+  }
+
+  /** Answers the judgments in order, a string being a malformed one; drives a journey like `stubBrain`. */
+  function judging(verdicts: (boolean | string | Error)[]) {
+    const judged: string[] = [];
+    const brain: AgentBrain = {
+      nextAction: stubBrain().nextAction,
+      async judge(_step, _claim, snapshot) {
+        const verdict = verdicts[judged.length];
+        judged.push(snapshot);
+        if (verdict instanceof Error) throw verdict;
+        if (typeof verdict !== 'boolean') throw new Error(verdict ?? 'judged more often than expected');
+        return { pass: verdict, reason: verdict ? 'the account is shown' : 'the sign-in form is shown' };
+      },
+    };
+    return { brain, judged };
+  }
+
+  const failure = (promise: Promise<unknown>) => promise.then(() => undefined, (error: unknown) => error as Error);
+
+  describe('a session with no login journey', () => {
+    const headers = { headers: { Authorization: 'Bearer {{env.BLASTPROOF_AUTH_TOKEN}}' }, cache: false };
+
+    it.each([
+      ['headers', headers, { extraHTTPHeaders: { Authorization: 'Bearer super-secret-token' } }],
+      ['storage_state', { storage_state: 'state.json', cache: false }, { storageState: CAPTURED }],
+      ['cookies', { cookies: CAPTURED.cookies as { name: string; value: string }[], cache: false }, { storageState: CAPTURED }],
+    ])('is judged in a context holding only it, on base_url: %s', async (_name, auth, seeded) => {
+      await writeFile(path.join(dir, 'state.json'), JSON.stringify(CAPTURED));
+      const { browser, contexts } = visitingBrowser();
+      const { brain, judged } = judging([true]);
+
+      await authenticate(options({ ...auth, verify: 'signed in' }, brain, browser));
+
+      expect(contexts).toEqual([{ options: seeded, visited: [BASE], closed: true }]);
+      expect(judged).toHaveLength(1);
+    });
+
+    it('opens no browser without verify', async () => {
+      const { browser, contexts } = visitingBrowser();
+      await authenticate(options(headers, judging([]).brain, browser));
+      expect(contexts).toEqual([]);
+    });
+
+    it('is judged on verify_at, which never leaves the origin of base_url', async () => {
+      const { browser, contexts } = visitingBrowser();
+      for (const at of ['/account', '//evil.example/a', '/\\evil.example/a']) {
+        await authenticate(options({ ...headers, verify: 'signed in', verify_at: at }, judging([true]).brain, browser));
+      }
+      const visited = contexts.flatMap((context) => context.visited);
+      expect(visited[0]).toBe(`${BASE}/account`);
+      expect(visited.map((url) => new URL(url).origin)).toEqual([BASE, BASE, BASE]);
+    });
+
+    it('stops the run when it is not signed in, naming the strategy, the page and the way out', async () => {
+      const { browser, contexts } = visitingBrowser();
+      const error = await failure(
+        authenticate(options({ ...headers, verify: 'signed in', verify_at: '/account' }, judging([false, false]).brain, browser)),
+      );
+      expect(error).toBeInstanceOf(AuthError);
+      expect(error!.message).toContain('The session from auth headers does not satisfy verify: on /account, the sign-in form is shown');
+      expect(error!.message).toContain('verify_at');
+      expect(contexts[0]!.closed).toBe(true);
+    });
+
+    it('looks once more before failing, on a page settled again, so one still rendering passes', async () => {
+      const { browser, live } = visitingBrowser();
+      const settledAt: number[] = [];
+      const { brain, judged } = judging([false, true]);
+      const snapshot = async () => {
+        settledAt.push(live.settles);
+        return '- heading "Welcome" [ref=e1]';
+      };
+      await authenticate({ ...options({ ...headers, verify: 'signed in' }, brain, browser), snapshot, device: 'Pixel 7' });
+      expect(judged).toEqual(['- heading "Welcome"', '- heading "Welcome"']);
+      expect(settledAt).toEqual([1, 2]);
+    });
+
+    it('is judged on the run\'s device', async () => {
+      const { browser, contexts } = visitingBrowser();
+      await authenticate({ ...options({ ...headers, verify: 'signed in' }, judging([true]).brain, browser), device: 'Pixel 7' });
+      expect(contexts[0]!.options).toMatchObject({ isMobile: true });
+    });
+
+    it('asks as often as max_retries_per_step says', async () => {
+      const { brain, judged } = judging(['bad', 'bad']);
+      await failure(authenticate({ ...options({ ...headers, verify: 'signed in' }, brain, visitingBrowser().browser), maxRetries: 1 }));
+      expect(judged).toHaveLength(1);
+    });
+
+    it('masks the reason of a refusal', async () => {
+      const brain: AgentBrain = { ...stubBrain(), judge: async () => ({ pass: false, reason: 'saw super-secret-token' }) };
+      const error = await failure(authenticate(options({ ...headers, verify: 'signed in' }, brain, visitingBrowser().browser)));
+      expect(error!.message).toContain('saw [redacted BLASTPROOF_AUTH_TOKEN]');
+    });
+
+    it('says a session that cannot be restored is unusable, not expired', async () => {
+      await writeFile(path.join(dir, 'state.json'), JSON.stringify(CAPTURED));
+      const { browser } = visitingBrowser(undefined, { restore: 'browser.newContext: Error setting storage state:\nCookie should have a url or a domain/path pair' });
+      const auth = { storage_state: 'state.json', verify: 'signed in', cache: false };
+      const error = await failure(authenticate(options(auth, judging([]).brain, browser)));
+      expect(error!.message).toContain(
+        'cannot be restored into a browser context: browser.newContext: Error setting storage state: Cookie should have a url or a domain/path pair',
+      );
+      expect(error!.message).not.toContain('expired');
+    });
+
+    it.each([
+      ['two malformed answers, then two refusals', ['bad', 'bad', false, false], 'the sign-in form is shown'],
+      ['a refusal among malformed answers', ['bad', 'bad', false, 'bad'], 'the sign-in form is shown'],
+      ['nothing but malformed answers', ['bad', 'bad', 'bad'], 'could not be verified: bad'],
+    ])('never asks more than one time over the retry budget: %s', async (_name, verdicts, message) => {
+      const { brain, judged } = judging(verdicts);
+      const error = await failure(
+        authenticate({ ...options({ ...headers, verify: 'signed in' }, brain, visitingBrowser().browser), maxRetries: 3 }),
+      );
+      expect(judged).toHaveLength(verdicts.length);
+      expect(judged.length).toBeLessThanOrEqual(4);
+      expect(error!.message).toContain(message);
+    });
+
+    it('never shows the judge a page outside the allowed origins, and names its origin alone', async () => {
+      const { brain, judged } = judging([]);
+      const { browser } = visitingBrowser(() => 'https://login.example.com/authorize?state=tok-1');
+      const auth = { ...headers, verify: 'signed in' };
+      const error = await failure(authenticate(options(auth, brain, browser)));
+      expect(judged).toEqual([]);
+      expect(error).toBeInstanceOf(AuthError);
+      expect(error!.message).toContain('it led to https://login.example.com, which is outside http://localhost:4173');
+      expect(error!.message).not.toContain('tok-1');
+
+      // Gone while the snapshot was taken, and between the two looks.
+      const during = visitingBrowser();
+      const late = judging([true]);
+      const snapshot = async () => {
+        during.live.go('https://login.example.com/');
+        return '- text: signed in';
+      };
+      expect(await failure(authenticate({ ...options(auth, late.brain, during.browser), snapshot }))).toBeInstanceOf(AuthError);
+      expect(late.judged).toEqual([]);
+
+      const between = visitingBrowser();
+      let looks = 0;
+      const refusing: AgentBrain = {
+        ...stubBrain(),
+        judge: async () => {
+          between.live.go('https://login.example.com/');
+          return { pass: false, reason: 'loading' };
+        },
+      };
+      const counted = async () => `- text: ${++looks}`;
+      await failure(authenticate({ ...options(auth, refusing, between.browser), snapshot: counted }));
+      expect(looks).toBe(1);
+
+      const declared = { ...options(auth, judging([true]).brain, browser), allowedOrigins: ['https://login.example.com'] };
+      await authenticate(declared);
+    });
+
+    it('keeps the token out of the prompt and out of the message', async () => {
+      const { browser } = visitingBrowser(undefined, { open: 'goto failed for Bearer super-secret-token' });
+      const auth = { ...headers, verify: 'signed in' };
+      const error = await failure(authenticate(options(auth, judging([]).brain, browser)));
+      expect(error!.message).toContain('did not open with it: goto failed for Bearer [redacted BLASTPROOF_AUTH_TOKEN]');
+
+      const { brain, judged } = judging([true]);
+      await authenticate({
+        ...options(auth, brain, visitingBrowser().browser),
+        snapshot: async () => '- text: super-secret-token',
+      });
+      expect(judged).toEqual(['- text: "[redacted BLASTPROOF_AUTH_TOKEN]"'.replaceAll('"', '')]);
+    });
+
+    it('lets a stop of the run through as itself', async () => {
+      const stop = new BudgetExhaustedError('calls', 1, 1);
+      const { brain } = judging([stop]);
+      expect(await failure(authenticate(options({ ...headers, verify: 'signed in' }, brain, visitingBrowser().browser)))).toBe(stop);
+    });
+
+    it('reads its own file, never what a login cached before', async () => {
+      await writeFile(file(), JSON.stringify(CACHED));
+      const own = { cookies: [{ name: 'session', value: 'mine' }], origins: [] };
+      await writeFile(path.join(dir, 'state.json'), JSON.stringify(own));
+      expect((await authenticate(options({ storage_state: 'state.json', cache: true }))).storageState).toEqual(own);
+    });
+  });
+
+  describe('a cached session', () => {
+    const auth = { steps: ['sign in'], verify: 'signed in', cache: true };
+
+    async function run(verdicts: (boolean | string | Error)[], extra: object = {}, browser = visitingBrowser()) {
+      const { brain, judged } = judging(verdicts);
+      const stale: string[] = [];
+      const result = authenticate({
+        ...options(auth, brain, browser.browser),
+        onStaleSession: (why: string) => stale.push(why),
+        ...extra,
+      });
+      const error = await failure(result);
+      const logins = browser.contexts.filter((context) => Object.keys(context.options).length === 0).length;
+      return { error, judged, stale, logins, contexts: browser.contexts };
+    }
+
+    beforeEach(() => writeFile(file(), JSON.stringify({ ...CAPTURED, endedOn: '/account?welcome=1' })));
+
+    it('is judged on the page its login ended on, and reused', async () => {
+      const { logins, judged, stale, contexts } = await run([true]);
+      expect([logins, judged.length, stale]).toEqual([0, 1, []]);
+      expect(contexts).toEqual([
+        { options: { storageState: CAPTURED }, visited: [`${BASE}/account?welcome=1`], closed: true },
+      ]);
+    });
+
+    it('signs in again when it has expired, says why, and replaces it', async () => {
+      await writeFile(file(), JSON.stringify({ cookies: [], origins: [], endedOn: '/old?code=tok-1' }));
+      const { error, logins, stale } = await run([false, false, true, true]);
+      expect(error).toBeUndefined();
+      expect(logins).toBe(1);
+      expect(stale).toEqual(['on /old, the sign-in form is shown']);
+      expect(JSON.parse(await readFile(file(), 'utf8'))).toEqual({ ...CAPTURED, endedOn: '/account?welcome=1' });
+    });
+
+    it('is judged on the address the run uses now, not the one it was cached at', async () => {
+      const { contexts } = await run([true], { baseUrl: 'http://localhost:5000' });
+      expect(contexts[0]!.visited).toEqual(['http://localhost:5000/account?welcome=1']);
+    });
+
+    it('keeps a page on another allowed origin whole', async () => {
+      const kept = { ...CAPTURED, endedOn: 'https://app.example.com/home', signedInFor: BASE };
+      await writeFile(file(), JSON.stringify(kept));
+      const allowedOrigins = ['https://app.example.com'];
+      const { contexts } = await run([true], { allowedOrigins });
+      expect(contexts[0]!.visited).toEqual(['https://app.example.com/home']);
+      // Playwright is handed nothing of ours.
+      expect(contexts[0]!.options).toEqual({ storageState: CAPTURED });
+
+      // That page says nothing about an application that has moved.
+      const moved = await run([true, true], { allowedOrigins: [BASE], baseUrl: 'http://localhost:5000' });
+      expect(moved.error).toBeUndefined();
+      expect([moved.logins, moved.stale]).toEqual([1, ['it was not captured for http://localhost:5000']]);
+      // That login ended on BASE, another origin for this run: kept whole, with whose it was.
+      expect(JSON.parse(await readFile(file(), 'utf8'))).toEqual({
+        ...CAPTURED,
+        endedOn: `${BASE}/account?welcome=1`,
+        signedInFor: 'http://localhost:5000',
+      });
+    });
+
+    it.each([
+      ['does not restore', { restore: 'bad state' }, 'it cannot be restored into a browser context: bad state'],
+      [
+        'does not open its page',
+        { open: 'page.goto: ERR_X at http://localhost:4173/account?welcome=tok-1#tok-2\nCall log:\n  - http://a/?tok-3' },
+        '/account did not open with it: page.goto: ERR_X at http://localhost:4173/account',
+      ],
+    ])('signs in again when it %s', async (_name, refuse, why) => {
+      const { stale, logins } = await run([true], {}, visitingBrowser(undefined, refuse));
+      expect(stale).toEqual([why]);
+      expect(logins).toBe(1);
+    });
+
+    it('signs in again when the judge never answers, and when an earlier version kept no page', async () => {
+      const silent = await run(['bad', 'bad', 'bad', true, true]);
+      expect([silent.error, silent.logins]).toEqual([undefined, 1]);
+      expect(silent.stale[0]).toContain('could not be verified: bad');
+
+      await writeFile(file(), JSON.stringify(CAPTURED));
+      const old = await run([true, true]);
+      expect([old.error, old.logins, old.stale]).toEqual([undefined, 1, ['it does not say which page to verify it on']]);
+    });
+
+    it('does not sign in when the run was stopped while it was judged', async () => {
+      const stop = new BudgetExhaustedError('calls', 1, 1);
+      const { error, logins, stale } = await run([stop]);
+      expect([error, logins, stale]).toEqual([stop, 0, []]);
+    });
   });
 });

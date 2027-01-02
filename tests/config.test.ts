@@ -721,14 +721,21 @@ describe('auth.roles (sign-in-as-a-named-role)', () => {
     await expect(load('  roles: {}\n')).rejects.toThrow(/one auth strategy/);
   });
 
-  it('warns about a verify beside a strategy that has no page to judge it on', async () => {
+  it('takes verify beside any strategy, in silence, and verify_at where it says something', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     warn.mockClear();
-    await load('  steps: [sign in]\n  verify: in\n  roles:\n    admin: { storage_state: a.json, verify: the admin menu is shown }\n');
-    expect(warn.mock.calls.flat().filter((line) => String(line).includes('is not checked'))).toEqual([
-      expect.stringContaining('auth.roles.admin.verify'),
-    ]);
+    const config = await load('  storage_state: a.json\n  verify: in\n  roles:\n    admin: { headers: { X-Role: a }, verify: in, verify_at: /admin }\n');
+    expect(config.auth?.roles?.admin?.verify_at).toBe('/admin');
+    expect(warn).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+
+  it('refuses a verify_at nothing would read, and one that is not a path', async () => {
+    await expect(load('  storage_state: a.json\n  verify_at: /account\n')).rejects.toThrow(/auth\.verify_at.*there is no verify/);
+    await expect(load('  steps: [sign in]\n  verify: in\n  verify_at: /account\n')).rejects.toThrow(/auth\.verify_at.*login journey/);
+    await expect(
+      load('  roles:\n    admin: { storage_state: a.json, verify: in, verify_at: "https://x.dev/a" }\n'),
+    ).rejects.toThrow(/auth\.roles\.admin\.verify_at.*must be a path/);
   });
 
   it('names an unknown key inside a role', () => {

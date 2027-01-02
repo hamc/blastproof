@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { authenticate, AuthError, contextOptions, recipeOf, seedContext, type AuthSession, type BrowserLike } from '../auth.js';
+import { authenticate, AuthError, contextOptions, recipeOf, seedContext, staleSessionLine, type AuthSession, type BrowserLike } from '../auth.js';
 import { ConfigError, loadConfig, type BlastproofConfig } from '../config.js';
 import { DiffError, getChangedFiles, getUncommittedFiles, uncommittedPaths } from '../diff.js';
 import { importsFor, mapImpact } from '../impact.js';
@@ -285,6 +285,7 @@ export async function planCommand(options: PlanOptions): Promise<number> {
           device: config.browser.device,
           mask,
           onEvent: printAuthEvent,
+          onStaleSession: (why) => console.log(staleSessionLine(why)),
           onHiddenFrame,
         });
       } catch (error) {

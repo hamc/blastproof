@@ -171,6 +171,11 @@ const authRecipeFields = z.object({
   headers: z.record(z.string()).optional(),
   cookies: z.array(cookieSchema).min(1).optional(),
   verify: z.string().min(1).optional(),
+  /**
+   * The page a session with no login journey is verified on (design
+   * judge-verify-for-every-session, D2). A path, so it cannot name another origin.
+   */
+  verify_at: z.string().startsWith('/', 'must be a path of the application, such as /account').optional(),
   cache: z.boolean().default(false),
 });
 
@@ -206,19 +211,18 @@ function checkStrategies(value: z.infer<typeof authRecipeFields>, ctx: z.Refinem
       message: `configure exactly one auth strategy, found ${present.join(' and ')}`,
     });
   }
+  if (value.verify_at !== undefined && (value.steps || value.verify === undefined)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['verify_at'],
+      message: value.steps
+        ? 'does not apply to a login journey (steps), which is verified on the page it ends on; remove it'
+        : 'names the page verify is judged on, and there is no verify; add one, or remove it',
+    });
+  }
 }
 
 const authRecipeSchema = authRecipeFields.superRefine((value, ctx) => checkStrategies(value, ctx));
-
-/** Where a `verify` is written beside a strategy that opens no page to judge it on. */
-function unjudgedVerifies(auth: AuthConfig | undefined): string[] {
-  if (!auth) return [];
-  const recipes: [string, AuthRecipe][] = [
-    ['auth', auth],
-    ...Object.entries(auth.roles ?? {}).map(([name, recipe]): [string, AuthRecipe] => [`auth.roles.${name}`, recipe]),
-  ];
-  return recipes.filter(([, recipe]) => recipe.verify !== undefined && !recipe.steps).map(([at]) => at);
-}
 
 /**
  * Authentication. The recipe at the top is the default session, chosen by which
@@ -645,13 +649,6 @@ export async function loadConfig(
     console.warn(
       `warning: unknown config key '${key}' in ${source} — this version of blastproof does not ` +
         'recognise it, so it has no effect.',
-    );
-  }
-
-  for (const at of unjudgedVerifies(result.data.auth)) {
-    console.warn(
-      `warning: ${at}.verify in ${source} is not checked: only a login journey (steps) is verified, so a ` +
-        'session that has expired, or is another user\'s, will not be noticed.',
     );
   }
 

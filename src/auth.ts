@@ -3,7 +3,7 @@ import path from 'node:path';
 import { authStrategies, type AuthConfig, type AuthRecipe } from './config.js';
 import type { AgentBrain } from './llm/brain.js';
 import type { AssertJudgment } from './llm/schemas.js';
-import { allowedOriginsFor, type PageLike } from './runner/actions.js';
+import { allowedOriginsFor, describeBoundary, isOriginAllowed, type PageLike } from './runner/actions.js';
 import { RunStoppedError } from './runner/budget.js';
 import { SecretsMask, substituteEnv } from './runner/env.js';
 import { defaultSnapshot, executeTest, waitForSettled, type ExecutorEvent } from './runner/executor.js';
@@ -95,6 +95,17 @@ export interface AuthSession {
    * (design carry-the-whole-session, D3).
    */
   sessionStorage?: SessionStorageSeed;
+  /**
+   * The page the login ended on, where a cached session is judged again: a path
+   * on `base_url`'s origin, or a whole address on another (design
+   * judge-verify-for-every-session, D2).
+   */
+  endedOn?: string;
+  /**
+   * The origin of `base_url` at the login, kept when {@link endedOn} is a whole
+   * address: that page says nothing about an application that has moved since.
+   */
+  signedInFor?: string;
 }
 
 /** Narrow Playwright subset the authenticator needs; real objects are compatible. */
@@ -171,6 +182,12 @@ export interface AuthenticateOptions {
    * box, and a failing login is the moment you most need to see what happened.
    */
   onEvent?: (event: ExecutorEvent) => void;
+  /**
+   * Told why a cached session was dropped, before the login runs in its place
+   * (design judge-verify-for-every-session, D3). Required: a cache that never
+   * works looks, without it, like one that does.
+   */
+  onStaleSession: (why: string) => void;
 }
 
 function isStorageState(value: unknown): value is StorageState {
@@ -214,12 +231,19 @@ function sessionFrom(parsed: unknown): AuthSession | undefined {
   // The cache keeps fields of ours beside Playwright's (designs
   // carry-the-whole-session D5, name-the-environments-a-suite-runs-in D3,
   // sign-in-as-a-named-role D4); Playwright must not be handed them.
-  const { sessionStorage, environment: _environment, roles: _roles, ...storageState } = parsed as StorageState & {
+  const { sessionStorage, endedOn, signedInFor, environment: _environment, roles: _roles, ...storageState } = parsed as StorageState & {
     sessionStorage?: unknown;
+    endedOn?: unknown;
+    signedInFor?: unknown;
     environment?: unknown;
     roles?: unknown;
   };
-  return { storageState, ...(isSessionStorageSeed(sessionStorage) ? { sessionStorage } : {}) };
+  return {
+    storageState,
+    ...(isSessionStorageSeed(sessionStorage) ? { sessionStorage } : {}),
+    ...(typeof endedOn === 'string' ? { endedOn } : {}),
+    ...(typeof signedInFor === 'string' ? { signedInFor } : {}),
+  };
 }
 
 /**
@@ -292,23 +316,28 @@ async function verifyJudgment(
   throw new AuthError(`Authentication could not be verified: ${maskText(lastError)}`);
 }
 
-/**
- * Runs the login journey once in an empty context and captures the resulting
- * session (design D2/D3). Reuses the agentic executor, so a login is described in
- * exactly the same plain English as a test.
- */
-async function fromSteps(options: AuthenticateOptions): Promise<AuthSession> {
-  const { auth, baseUrl, browser, brain, maxRetries, snapshot, timeoutMs, maxSnapshotLines, onEvent, mask } =
-    options;
-  const steps = auth.steps!;
+/** How the login, and every check of a session, reads a page. */
+function snapshotterOf(options: AuthenticateOptions): (page: PageLike) => Promise<string> {
   // Same wiring as the executor (browser-patience design D1/D2): defaulting
   // `snapshot` straight to `defaultSnapshot` — as this used to — bypasses
   // `maxSnapshotLines` entirely, since an already-defined `snapshot` short-circuits
   // executeTest's own cap-aware default. Building the fallback here instead means
   // the cap actually reaches the page render; an injected `snapshot` (tests) still
   // fully replaces it, same contract as the executor.
-  const frames = { allowed: allowedOriginsFor(baseUrl, options.allowedOrigins), onHidden: options.onHiddenFrame };
-  const takeSnapshot = snapshot ?? ((page: PageLike) => defaultSnapshot(page, maxSnapshotLines, frames));
+  const { snapshot, baseUrl, allowedOrigins, maxSnapshotLines, onHiddenFrame } = options;
+  const frames = { allowed: allowedOriginsFor(baseUrl, allowedOrigins), onHidden: onHiddenFrame };
+  return snapshot ?? ((page: PageLike) => defaultSnapshot(page, maxSnapshotLines, frames));
+}
+
+/**
+ * Runs the login journey once in an empty context and captures the resulting
+ * session (design D2/D3). Reuses the agentic executor, so a login is described in
+ * exactly the same plain English as a test.
+ */
+async function fromSteps(options: AuthenticateOptions): Promise<AuthSession> {
+  const { auth, baseUrl, browser, brain, maxRetries, timeoutMs, onEvent, mask } = options;
+  const steps = auth.steps!;
+  const takeSnapshot = snapshotterOf(options);
 
   const context = await browser.newContext(deviceOptions(options.device));
   try {
@@ -389,67 +418,194 @@ async function fromSteps(options: AuthenticateOptions): Promise<AuthSession> {
         `Signed in, but the session could not be captured: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    await checkWhereUsed(options, session, page, takeSnapshot);
-    return session;
+    const endedOn = page.url();
+    if (auth.verify) {
+      // The first judgment passed on this page, so a failure here is about the
+      // session (design carry-the-whole-session, D4; #59).
+      const why = await whyNotSignedIn(options, session, auth.verify, endedOn);
+      if (why) throw new AuthError(lostOnCapture(why));
+    }
+    return { ...session, ...placeOf(endedOn, baseUrl) };
+  } finally {
+    await context.close();
+  }
+}
+
+/** Where a page is, kept so it follows `base_url` when that changes (design judge-verify-for-every-session, D2). */
+function placeOf(address: string, baseUrl: string): Pick<AuthSession, 'endedOn' | 'signedInFor'> {
+  const { origin } = new URL(baseUrl);
+  return address.startsWith(`${origin}/`)
+    ? { endedOn: address.slice(origin.length) }
+    : { endedOn: address, signedInFor: origin };
+}
+
+/** The address of a page kept by {@link placeOf}. Joined, not resolved: `//host/` is a path here. */
+function addressOf(place: string, baseUrl: string): string {
+  return place.startsWith('/') ? new URL(baseUrl).origin + place : place;
+}
+
+/** Why a session does not satisfy `verify`. `reason` is masked. */
+interface NotSignedIn {
+  problem: 'restore' | 'open' | 'outside' | 'verify';
+  reason: string;
+}
+
+/**
+ * Judges `verify` where tests consume the session: on `address`, in a new context
+ * seeded with the session and nothing else. Every session goes through here,
+ * whichever strategy it came from (design judge-verify-for-every-session, D1).
+ *
+ * A negative answer is asked once more on a freshly settled page (D4), and no page
+ * outside the allowed origins is read (D5). At most `maxRetries + 1` judgments,
+ * which the dry run's ceiling counts on.
+ */
+async function whyNotSignedIn(
+  options: AuthenticateOptions,
+  session: AuthSession,
+  verify: string,
+  address: string,
+): Promise<NotSignedIn | undefined> {
+  const { browser, brain, mask, timeoutMs, maxRetries = 3 } = options;
+  const allowed = allowedOriginsFor(options.baseUrl, options.allowedOrigins);
+  const takeSnapshot = snapshotterOf(options);
+  const messageOf = (error: unknown) => mask.mask(error instanceof Error ? error.message : String(error));
+  // The origin alone: the address of an identity provider carries tokens.
+  const outside = (at: string): NotSignedIn => ({
+    problem: 'outside',
+    reason: `it led to ${originOf(at)}, which is outside ${describeBoundary(allowed)} and was not read`,
+  });
+
+  let context: ContextLike;
+  try {
+    context = await browser.newContext(contextOptions(session, options.device));
+  } catch (error) {
+    return { problem: 'restore', reason: withoutQueries(messageOf(error)) };
+  }
+  try {
+    await seedContext(context, session);
+    const page = await context.newPage();
+    try {
+      await page.goto(address, { timeout: timeoutMs });
+    } catch (error) {
+      return { problem: 'open', reason: withoutQueries(messageOf(error)) };
+    }
+    await waitForSettled(page);
+
+    let malformed = 0;
+    let refused: NotSignedIn | undefined;
+    for (;;) {
+      if (!isOriginAllowed(page.url(), allowed)) return outside(page.url());
+      try {
+        // The judge reads the page without refs (design act-on-the-element-the-model-read, D3).
+        const seen = withoutRefs(mask.mask(await takeSnapshot(page)));
+        // Again, before anything is sent: an application that asks its server who the
+        // user is redirects at any moment, the one the snapshot is taken in included.
+        if (!isOriginAllowed(page.url(), allowed)) return outside(page.url());
+        const judgment = await brain.judge(verify, verify, seen);
+        if (judgment.pass) return undefined;
+        const again = refused !== undefined;
+        refused = { problem: 'verify', reason: mask.mask(judgment.reason) };
+        if (again) return refused;
+      } catch (error) {
+        if (error instanceof RunStoppedError) throw error;
+        malformed++;
+        if (malformed >= maxRetries) {
+          if (refused) return refused;
+          throw new AuthError(`Authentication could not be verified: ${withoutQueries(messageOf(error))}`);
+        }
+      }
+      await waitForSettled(page);
+    }
   } finally {
     await context.close();
   }
 }
 
 /**
- * With `auth.verify`, judges the sign-in again where tests consume it: in a new
- * context seeded with the captured session and nothing else, on the page the
- * login ended on (design carry-the-whole-session, D4). The first judgment passed
- * on that page, so a failure here is about the session. Before, `verify` was
- * judged only in the login's own context, where the session always works, and a
- * session lost on capture showed up as every test failing on the login page (#59).
+ * A browser's error on one line, without its call log and with its addresses cut at
+ * the query: one where a login ended, or was sent on, can carry a token, and no mask
+ * knows it. Every line before the log is kept, since a state that does not restore
+ * has its cause on the second. Called on text already masked.
  */
-async function checkWhereUsed(
-  options: AuthenticateOptions,
-  session: AuthSession,
-  loginPage: PageLike,
-  takeSnapshot: (page: PageLike) => Promise<string>,
-): Promise<void> {
-  const { browser, brain, mask, maxRetries, timeoutMs } = options;
-  const verify = options.auth.verify;
-  if (!verify) return;
-  let context: ContextLike;
+function withoutQueries(message: string): string {
+  const said = message.split(/\n\s*Call log:/)[0]!.trim().replace(/\s*\n\s*/g, ' ');
+  return said.replace(/(\bhttps?:\/\/[^\s?#]*)[?#]\S*/gi, '$1');
+}
+
+function originOf(address: string): string {
   try {
-    context = await browser.newContext(contextOptions(session, options.device));
-  } catch (error) {
-    throw new AuthError(
-      'Signed in, but the captured session cannot be restored into a new browser context: ' +
-        (error instanceof Error ? error.message : String(error)),
-    );
+    const { origin, protocol } = new URL(address);
+    return origin === 'null' ? protocol : origin;
+  } catch {
+    return 'an address that cannot be read';
+  }
+}
+
+/** The failure of a session its own login has just captured. */
+function lostOnCapture({ problem, reason }: NotSignedIn): string {
+  if (problem === 'restore') {
+    return `Signed in, but the captured session cannot be restored into a new browser context: ${reason}`;
+  }
+  if (problem === 'open') {
+    return `Signed in, but the page the login ended on did not open in a new browser context seeded with the session: ${reason}`;
+  }
+  return (
+    'Signed in, but the captured session does not keep the sign-in: a new browser context seeded with it ' +
+    `is not signed in (${reason}). The app may keep its session where a storage state ` +
+    'cannot hold it, such as memory or a service worker. Tests would start signed out, so none were run.'
+  );
+}
+
+/** What went wrong, as a clause for a session no login of this run produced. */
+function clauseFor({ problem, reason }: NotSignedIn, place: string): string {
+  if (problem === 'restore') return `it cannot be restored into a browser context: ${reason}`;
+  if (problem === 'open') return `${place} did not open with it: ${reason}`;
+  return `on ${place}, ${reason}`;
+}
+
+/**
+ * With `verify`, checks a session no login journey produced (design
+ * judge-verify-for-every-session, D2/D3). There is nothing to fall back to, and
+ * the page is as likely to be wrong as the session, so the message names both.
+ */
+async function checkGiven(options: AuthenticateOptions, session: AuthSession, from: string): Promise<AuthSession> {
+  const { verify, verify_at: at } = options.auth;
+  if (!verify) return session;
+  const address = at ? addressOf(at, options.baseUrl) : options.baseUrl;
+  const why = await whyNotSignedIn(options, session, verify, address);
+  if (!why) return session;
+  if (why.problem === 'restore') {
+    throw new AuthError(`The session from auth ${from} cannot be used: ${clauseFor(why, address)}\nNo test was run.`);
+  }
+  throw new AuthError(
+    `The session from auth ${from} does not satisfy verify: ${clauseFor(why, at ?? address)}\n` +
+      "The session may have expired or be another user's. If it is good and another page shows what verify names, " +
+      'set verify_at to that page. No test was run.',
+  );
+}
+
+/** What both commands print when a cached session is dropped. */
+export function staleSessionLine(why: string): string {
+  return `  The cached session was not used: ${why.replace(/\.$/, '')}. Signing in again.`;
+}
+
+/** Why a cached session cannot be used, or `undefined` when it can (design judge-verify-for-every-session, D3). */
+async function whyStale(options: AuthenticateOptions, cached: AuthSession): Promise<string | undefined> {
+  const { verify } = options.auth;
+  if (!verify) return undefined;
+  if (cached.endedOn === undefined) return 'it does not say which page to verify it on';
+  const { origin } = new URL(options.baseUrl);
+  if (!cached.endedOn.startsWith('/') && cached.signedInFor !== origin) {
+    return `it was not captured for ${origin}`;
   }
   try {
-    await seedContext(context, session);
-    const page = await context.newPage();
-    try {
-      await page.goto(loginPage.url(), { timeout: timeoutMs });
-    } catch (error) {
-      throw new AuthError(
-        'Signed in, but the page the login ended on did not open in a new browser context seeded with the session: ' +
-          (error instanceof Error ? error.message : String(error)),
-      );
-    }
-    await waitForSettled(page);
-    const judgment = await verifyJudgment(
-      brain,
-      verify,
-      async () => withoutRefs(mask.mask(await takeSnapshot(page))),
-      (text) => mask.mask(text),
-      maxRetries,
-    );
-    if (!judgment.pass) {
-      throw new AuthError(
-        'Signed in, but the captured session does not keep the sign-in: a new browser context seeded with it ' +
-          `is not signed in (${mask.mask(judgment.reason)}). The app may keep its session where a storage state ` +
-          'cannot hold it, such as memory or a service worker. Tests would start signed out, so none were run.',
-      );
-    }
-  } finally {
-    await context.close();
+    const why = await whyNotSignedIn(options, cached, verify, addressOf(cached.endedOn, options.baseUrl));
+    // The path alone: where a login ended can carry a token in its query.
+    return why && clauseFor(why, cached.endedOn.replace(/[?#].*$/s, ''));
+  } catch (error) {
+    // The judge never answered. The login asks it again, and says so if it must.
+    if (error instanceof AuthError) return error.message;
+    throw error;
   }
 }
 
@@ -489,6 +645,8 @@ async function writeCached({ cwd, environment, role }: AuthenticateOptions, sess
   const state = {
     ...session.storageState,
     ...(session.sessionStorage ? { sessionStorage: session.sessionStorage } : {}),
+    ...(session.endedOn !== undefined ? { endedOn: session.endedOn } : {}),
+    ...(session.signedInFor !== undefined ? { signedInFor: session.signedInFor } : {}),
   };
   const before = await readCache(cwd, environment);
   const roles = cachedRoles(before);
@@ -513,17 +671,23 @@ async function writeCached({ cwd, environment, role }: AuthenticateOptions, sess
 export async function authenticate(options: AuthenticateOptions): Promise<AuthSession> {
   const { auth, cwd } = options;
 
-  if (auth.cache) {
-    const cached = await readCached(options);
-    if (cached) return cached;
-  }
-
   if (auth.storage_state) {
-    return fromStorageState(path.resolve(cwd, auth.storage_state));
+    return checkGiven(options, await fromStorageState(path.resolve(cwd, auth.storage_state)), 'storage_state');
   }
 
   if (auth.headers || auth.cookies) {
-    return fromStatic(auth, options.mask);
+    return checkGiven(options, fromStatic(auth, options.mask), authStrategies(auth)[0]!);
+  }
+
+  // Only a login journey writes the cache, so only one reads it (design
+  // judge-verify-for-every-session, D7).
+  if (auth.cache) {
+    const cached = await readCached(options);
+    if (cached) {
+      const why = await whyStale(options, cached);
+      if (why === undefined) return cached;
+      options.onStaleSession(why);
+    }
   }
 
   const session = await fromSteps(options);
