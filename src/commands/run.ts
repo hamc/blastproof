@@ -758,6 +758,35 @@ function authoringWarning(result: AuthoringResult, cwd: string): RunWarning | un
   };
 }
 
+/**
+ * The warning for text a YAML comment cut short (design
+ * say-when-a-comment-cuts-a-step, D2): the sentence is shown as it was read,
+ * since the missing half is what its author cannot see in the file.
+ */
+function cutTextWarning(tests: TestFile[], cwd: string): RunWarning | undefined {
+  const lines = tests.flatMap((test) =>
+    (test.cuts ?? []).flatMap(({ field, index, line }) => {
+      const where = index === undefined ? field : field === 'setup' ? `setup step ${index}` : `step ${index}`;
+      const list = field === 'setup' ? test.setup : test.steps;
+      return [
+        `  ${test.summary} (${path.relative(cwd, test.path)}) ${where}, line ${line}:`,
+        `      ${index === undefined ? test.summary : list?.[index - 1]}`,
+      ];
+    }),
+  );
+  if (lines.length === 0) return undefined;
+  return {
+    kind: 'authoring',
+    title: 'Authoring (" #" starts a comment in YAML, so this text is cut short there):',
+    lines: [
+      ...lines,
+      'The text above is all that runs: what came after the # is neither done nor checked. ' +
+        "Quote the whole value to keep it ('verify order \"#1001\" is shown'), or put a space after the # if it is a comment.",
+    ],
+    spaced: true,
+  };
+}
+
 /** Prints the plan and returns its worst case in model calls. */
 function printDryRun(
   selected: TestFile[],
@@ -970,12 +999,18 @@ async function runTests(options: RunOptions, record: RunRecord): Promise<number>
   // is added later.
   const authoring = detectMissingValues(parsed);
   emitWarning(authoringWarning(authoring, options.cwd), warnings);
+  emitWarning(cutTextWarning(parsed, options.cwd), warnings);
 
   // The gate sits here, above preflight, the browser launch and the key check, so
   // it costs nothing when it fires (D7) — the whole point is to fail before the
   // 80 seconds this predicts. Opt-in: without the flag the finding stays a warning.
-  if (options.failOnAuthoring && authoring.findings.length > 0) {
-    refuse(record, `--fail-on-authoring: ${authoring.findings.length} step(s) enter a value but name none.`);
+  const cut = parsed.reduce((count, test) => count + (test.cuts?.length ?? 0), 0);
+  if (options.failOnAuthoring && authoring.findings.length + cut > 0) {
+    const found = [
+      ...(authoring.findings.length > 0 ? [`${authoring.findings.length} step(s) enter a value but name none`] : []),
+      ...(cut > 0 ? [`${cut} text(s) are cut short by a YAML comment`] : []),
+    ];
+    refuse(record, `--fail-on-authoring: ${found.join(', and ')}.`);
     return EXIT_FAILED;
   }
 

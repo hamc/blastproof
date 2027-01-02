@@ -90,7 +90,7 @@ program
   .option('--html [path]', 'write a self-contained HTML report (default: .blastproof/reports/<session>/report.html)')
   .option('--json [path]', 'write the run as JSON for a coding agent or a script (default: .blastproof/reports/run.json)')
   .option('--fail-on-unmapped', 'fail when a changed file matches no routes: or ignore: glob')
-  .option('--fail-on-authoring', 'fail when a step enters a value but names none (warns by default)')
+  .option('--fail-on-authoring', 'fail when a step enters a value but names none, or a YAML comment cuts it short (warns by default)')
   .option('--replay', 'replay the actions of steps that passed last time instead of asking the model (overrides config)')
   .option('--no-replay', 'ask the model for every action, and read or write no saved actions (overrides config)')
   .option(
@@ -240,7 +240,7 @@ program
   .option('--json [path]', 'write the run as JSON for a coding agent or a script (default: .blastproof/reports/run.json)')
   .option('--write', 'persist generated drafts under .blastproof/tests/ instead of previewing them')
   .option('--fail-on-unmapped', 'fail when a changed file matches no routes: or ignore: glob')
-  .option('--fail-on-authoring', 'fail when a step enters a value but names none (warns by default)')
+  .option('--fail-on-authoring', 'fail when a step enters a value but names none, or a YAML comment cuts it short (warns by default)')
   .option(
     '--max-llm-calls <n>',
     'stop the pipeline after this many model calls, shared by both phases (overrides config)',

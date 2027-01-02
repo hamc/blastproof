@@ -1,4 +1,4 @@
-import { isAlias, parseDocument, visit, type Document, type ErrorCode, type YAMLError } from 'yaml';
+import { isAlias, isPair, isScalar, parseDocument, visit, type Document, type ErrorCode, type YAMLError } from 'yaml';
 
 /**
  * The reason for each of the library's error codes, in our words (design
@@ -35,10 +35,15 @@ const REASONS: Record<ErrorCode, string> = {
 
 const UNKNOWN_REASON = 'the file is not valid YAML';
 
-/** "line L, column C" for an offset, 1-based as the library prints it. */
-function located(raw: string, offset: number): string {
+/** The line and column of an offset, 1-based as the library prints them. */
+function position(raw: string, offset: number): { line: number; column: number } {
   const before = raw.slice(0, offset);
-  return `line ${before.split('\n').length}, column ${offset - before.lastIndexOf('\n')}`;
+  return { line: before.split('\n').length, column: offset - before.lastIndexOf('\n') };
+}
+
+function located(raw: string, offset: number): string {
+  const { line, column } = position(raw, offset);
+  return `line ${line}, column ${column}`;
 }
 
 function describe(raw: string, problem: YAMLError): string {
@@ -59,8 +64,52 @@ function unresolvedAliasOffset(doc: Document): number | undefined {
   return offset;
 }
 
+/** The fields holding sentences people write, in a test file and in an `auth` recipe. */
+const SENTENCE_FIELDS: ReadonlySet<string> = new Set(['summary', 'setup', 'steps', 'verify']);
+
+/** A sentence a YAML comment cut short (design say-when-a-comment-cuts-a-step, D1). */
+export interface CutText {
+  /** The field it is in, or is an entry of. */
+  field: string;
+  /** 1-based position in the field's list; absent for a field that holds one sentence. */
+  index?: number;
+  /** Where the `#` is. */
+  line: number;
+  column: number;
+}
+
+/**
+ * The sentences ` #` cut: in YAML it starts a comment inside an unquoted value
+ * too, so `verify the button "Refund order #BP-1001"` loses its number and
+ * nothing fails (#261). Told from a comment somebody meant by either of two
+ * signs: the `#` is glued to what follows it, or a double quote is left open.
+ */
+function cutTexts(doc: Document, raw: string): CutText[] {
+  const cuts: CutText[] = [];
+  visit(doc, {
+    Scalar(key, node, ancestors) {
+      if (key === 'key' || node.type !== 'PLAIN' || typeof node.value !== 'string' || !node.range) return;
+      const field = ancestors.filter((ancestor) => isPair(ancestor)).at(-1);
+      const name = isPair(field) && isScalar(field.key) ? String(field.key.value) : '';
+      if (!SENTENCE_FIELDS.has(name)) return;
+      const end = node.range[1];
+      // At most the rest of one line: a comment on the next line cuts nothing.
+      const comment = /^[ \t]+#(.?)/.exec(raw.slice(end, (raw.indexOf('\n', end) + 1 || raw.length + 1) - 1));
+      if (!comment) return;
+      const glued = /[^\s#]/.test(comment[1]!);
+      const open = node.value.split('"').length % 2 === 0;
+      if (!glued && !open) return;
+      const { line, column } = position(raw, end + comment[0].indexOf('#'));
+      cuts.push({ field: name, ...(typeof key === 'number' ? { index: key + 1 } : {}), line, column });
+    },
+  });
+  return cuts;
+}
+
 export interface ParsedYaml {
   data: unknown;
+  /** Sentences a comment cut short, for the caller to report: a test's step is quoted there, a config's is not. */
+  cuts: CutText[];
   /** Located warnings, quoting nothing from the file, for the caller to print. */
   warnings: string[];
 }
@@ -85,7 +134,7 @@ export function parseYamlOrExplain(raw: string, file: string): ParsedYaml {
   if (error) throw new Error(`Invalid YAML in ${file} ${describe(raw, error)}`);
   const warnings = doc.warnings.map((warning) => `${file} ${describe(raw, warning)}`);
   try {
-    return { data: doc.toJS(), warnings };
+    return { data: doc.toJS(), cuts: cutTexts(doc, raw), warnings };
   } catch {
     // An alias to an anchor that is not set throws here, with the alias's name
     // in its message: `password: *Hunter2` would quote the password. The only

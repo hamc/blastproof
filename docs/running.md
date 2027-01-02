@@ -23,7 +23,7 @@ Common flags — `blastproof <command> --help` has the full list:
 | `--url <url>` | Override `base_url` for this run (e.g. a PR preview) |
 | `--min-score <n>` | Gate on a weighted score instead of all-must-pass |
 | `--fail-on-unmapped` | Fail when a changed file matches no `routes:` or `ignore:` glob |
-| `--fail-on-authoring` | Fail when a step enters a value but names none (warns by default) |
+| `--fail-on-authoring` | Fail when a step enters a value but names none, or [a YAML comment cuts it short](./writing-tests.md#quote-a-step-with-a-hash-in-it) (warns by default) |
 | `--junit [path]` · `--html [path]` | Write reports |
 | `--json [path]` | Write the run [as JSON](#a-run-a-program-can-read), for a coding agent or a script |
 | `--concurrency <n>` | Run tests at once — [when that is safe](./configuration.md#concurrency--running-tests-at-once) |

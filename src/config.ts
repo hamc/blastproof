@@ -604,6 +604,14 @@ export async function loadConfig(
     const parsed = parseYamlOrExplain(raw, CONFIG_RELATIVE_PATH);
     data = parsed.data;
     for (const warning of parsed.warnings) console.warn(`warning: ${warning}`);
+    // Located and not quoted, as every message about this file is (#224): a
+    // login step can hold a literal password.
+    for (const { field, line, column } of parsed.cuts) {
+      console.warn(
+        `warning: ${CONFIG_RELATIVE_PATH} at line ${line}, column ${column}: " #" starts a comment in YAML, so the ` +
+          `"${field}" text before it is cut short there. Quote the whole value to keep the rest.`,
+      );
+    }
   } catch (error) {
     throw new ConfigError((error as Error).message);
   }
