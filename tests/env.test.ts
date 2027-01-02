@@ -229,6 +229,35 @@ describe('SecretsMask', () => {
     expect(mask.mask('- paragraph: pa\\"ss')).toBe('- paragraph: [redacted B]');
   });
 
+  it.each<[Record<string, string>, string, string]>([
+    // As long as each other: the one the text is most like, in either order.
+    [{ A: 'corp/ana', B: 'corp\\ana' }, 'corp/ana', '[redacted A]'],
+    [{ B: 'corp\\ana', A: 'corp/ana' }, 'corp/ana', '[redacted A]'],
+    [{ A: 'a b', B: 'a+b' }, 'a+b', '[redacted B]'],
+    [{ A: 'a%20b', B: 'a b' }, '/p?q=a%20b', '/p?q=[redacted A]'],
+    [{ A: 'hunter two', B: 'HUNTER TWO' }, 'HUNTER TWO', '[redacted B]'],
+    // One inside the encoding of another.
+    [{ PIN: '4012', B: 'p@12' }, '?q=p%4012', '?q=[redacted B]'],
+    [{ A: 'a%20', B: 'a bc' }, '/p?q=a%20bc', '/p?q=[redacted B]'],
+    // Neither leaves a piece of the other.
+    [{ A: 'abcd', B: 'cdefg' }, 'x abcdefg y', 'x [redacted B] y'],
+    [{ A: 'ab', B: 'cd' }, 'abcd', '[redacted A][redacted B]'],
+    // A label is not searched again.
+    [{ A: 'one', B: 'redacted' }, 'one', '[redacted A]'],
+  ])('tells %j apart in %s', (env, text, expected) => {
+    const mask = new SecretsMask();
+    mask.registerFrom(Object.keys(env).map((name) => `{{env.${name}}}`).join(' '), env);
+    expect(mask.mask(text)).toBe(expected);
+    expect(mask.nearMissedVariables()).toEqual([]);
+  });
+
+  it('warns of a value the page only re-spaced', () => {
+    const mask = new SecretsMask();
+    mask.registerFrom('{{env.PW}}', { PW: 'open sesame' });
+    expect(mask.mask('open  sesame')).toBe('[redacted PW]');
+    expect(mask.nearMissedVariables()).toEqual(['PW']);
+  });
+
   it.each(['%', '%2', '%25', '%2525', '\\', "'", '"', '+', ' +', '+ ', '\\/', '%5C', ' x'])(
     'takes no longer on a page made for a secret of %j',
     (piece) => {

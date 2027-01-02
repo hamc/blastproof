@@ -33,4 +33,12 @@ The comparison SHALL be a property of the mask itself, so every channel it alrea
 
 #### Scenario: A page made to slow the mask
 - **WHEN** a page repeats the characters of a registered value, or their encodings, thousands of times without holding the value
-- **THEN** masking it takes no more than time proportional to the page
+- **THEN** the time to mask it does not multiply with each repetition
+
+#### Scenario: Two values that both match
+- **WHEN** one variable holds `corp/ana`, another holds `corp\ana`, and the page shows `corp/ana`
+- **THEN** it is redacted under the name of the first, whichever was registered first
+
+#### Scenario: Two values that overlap
+- **WHEN** one registered value is found inside, or across the edge of, another found in the same text
+- **THEN** the label names the longer find, and no part of either value is left

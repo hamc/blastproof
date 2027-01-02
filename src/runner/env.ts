@@ -99,8 +99,8 @@ function exactPattern(secret: string, print: Printed): RegExp {
  * mask-a-secret-in-an-address, D1). Which ones are encoded depends on the part
  * of the address and on who wrote it, so any may be; and the snapshot escapes
  * the address it shows, so both are decided for each character, never for the
- * whole. Every alternative has a fixed length, so a page cannot make the match
- * backtrack (D2).
+ * whole. Every alternative but a run of spaces has a fixed length, and no two
+ * match the same text, so the ways to match do not multiply along a page (D2).
  */
 function sourceOf(secret: string, print: Printed, spaces?: string): string {
   return secret.replace(/\s+|[^\sA-Za-z0-9]/gu, (run) => {
@@ -164,48 +164,77 @@ interface CompiledSecret {
   label: string;
 }
 
-/**
- * Longest first so a short secret never masks inside a longer one (e.g. `demo`
- * inside `demo123`), nor a value inside its own escaped form. Of two that print
- * alike, the one that is that value as it is goes first.
- */
 function compile(secrets: Iterable<string>, names?: ReadonlyMap<string, string>): CompiledSecret[] {
-  return [...secrets]
-    .filter(Boolean)
-    .flatMap((value) => {
-      const forms = new Map<string, Printed>();
-      for (const print of PRINTED) {
-        const form = [...value].map(print).join('');
-        if (!forms.has(form)) forms.set(form, print);
-      }
-      return [...forms].map(([form, print]) => ({ value, form, print }));
-    })
-    .sort((a, b) => b.form.length - a.form.length || Number(b.form === b.value) - Number(a.form === a.value))
+  return [...secrets].filter(Boolean).flatMap((value) => {
+    const forms = new Map<string, Printed>();
+    for (const print of PRINTED) {
+      const form = [...value].map(print).join('');
+      if (!forms.has(form)) forms.set(form, print);
+    }
     // The label comes from the registered value, never from the text matched
     // (design D2): an uppercased echo and a percent-encoded URL are the same
     // secret, and must read as the same secret.
-    .map(({ value, print }) => ({
+    const label = redactionLabel(names?.get(value));
+    return [...forms.values()].map((print) => ({
       value,
       pattern: secretPattern(value, print),
       exact: exactPattern(value, print),
-      label: redactionLabel(names?.get(value)),
+      label,
     }));
+  });
 }
 
+/** A secret's place in a text. */
+interface Found {
+  start: number;
+  end: number;
+  text: string;
+  /** 2 for the value as supplied, 1 for it printed or encoded, 0 for it in another case or spacing. */
+  likeness: 0 | 1 | 2;
+  secret: CompiledSecret;
+}
+
+/**
+ * Every secret is looked for in the text as it came, and what was found decides
+ * between two that overlap, never the order they are looked for in (design
+ * mask-a-secret-in-an-address, D4): the longer one, so `demo` never masks inside
+ * `demo123`, and of two as long the one the text is most like. What either
+ * covers is redacted.
+ */
 function maskCompiled(
   text: string,
   compiled: readonly CompiledSecret[],
   onNearMiss?: (secret: string, found: string) => void,
 ): string {
-  let masked = text;
-  for (const { value, pattern, exact, label } of compiled) {
-    pattern.lastIndex = 0; // `g` regexes are stateful, and these are reused
-    masked = masked.replace(pattern, (found) => {
-      if (!exact.test(found)) onNearMiss?.(value, found);
-      return label;
-    });
+  const all: Found[] = [];
+  for (const secret of compiled) {
+    for (const match of text.matchAll(secret.pattern)) {
+      const found = match[0];
+      const likeness = found === secret.value ? 2 : secret.exact.test(found) ? 1 : 0;
+      all.push({ start: match.index, end: match.index + found.length, text: found, likeness, secret });
+    }
   }
-  return masked;
+  if (all.length === 0) return text;
+  all.sort((a, b) => a.start - b.start);
+
+  let masked = '';
+  let from = 0;
+  for (let i = 0; i < all.length; ) {
+    let best = all[i]!;
+    const { start } = best;
+    let { end } = best;
+    for (i++; i < all.length && all[i]!.start < end; i++) {
+      const other = all[i]!;
+      end = Math.max(end, other.end);
+      if (other.text.length > best.text.length || (other.text.length === best.text.length && other.likeness > best.likeness)) {
+        best = other;
+      }
+    }
+    if (best.likeness === 0) onNearMiss?.(best.secret.value, best.text);
+    masked += text.slice(from, start) + best.secret.label;
+    from = end;
+  }
+  return masked + text.slice(from);
 }
 
 /**
