@@ -27,6 +27,6 @@ One decision on that login form, with the previous result set to the old or the 
 | `gpt-6-luna`, `claude-haiku-5-5`, `qwen3.8-flash` | 0 of 8 each | 0 of 8 each |
 | `deepseek-v4.1-flash` | 0 of 8 | 0 of 7 |
 
-Answers that gave no usable object or timed out are left out.
+The step said `"Log in"`, the visible text, on a short form of the page written by hand. A step with the exact accessible name, as in two of the three failures, was not measured. Answers that gave no usable object or timed out are left out.
 
-With the new refusal given for a neighbour instead ("Login with Google"), every usable answer on the six models went back to the login button's ref, or was refused, and none clicked the neighbour. `claude-haiku-4.5`, where the failure was seen, was not available to measure.
+With the new refusal given for a neighbour instead ("Login with Google"), every usable answer on the six models went back to the login button's ref, or was refused, and none clicked the neighbour. Most of those on the two models in the larger sample were refused once more, for the name "Log in" on the right ref (25 of 30 and 16 of 28), and that refusal then names "Login". `claude-haiku-4.5`, where the failure was seen, was not available to measure.
