@@ -192,6 +192,89 @@ describe('SecretsMask', () => {
     expect(mask.nearMissedVariables()).toEqual([]);
   });
 
+  // #248: each address as Chromium wrote it, measured.
+  it.each([
+    ['p@ss"w', 'url: http://x.test/p?q=p@ss%22w'],
+    ['p@ss"w', 'url: http://x.test/p?q=p%40ss%22w'],
+    [`it's "x`, 'url: http://x.test/p?q=it%27s%20%22x'],
+    [`it's "x`, `url: http://x.test/p/it's%20%22x`],
+    [`it's "x`, 'url: http://x.test/f?q=it%27s+%22x'],
+    ['a b+c', 'url: http://x.test/p?q=a%20b+c'],
+    ['a b+c', 'url: http://x.test/f?q=a+b%2Bc'],
+    ['a  b', 'url: http://x.test/f?q=a++b'],
+    ['pé%(x)', 'url: http://x.test/p/p%C3%A9%(x)'],
+    ['pé%(x)', 'url: http://x.test/f?q=p%C3%A9%25%28x%29'],
+    ['pé', 'url: http://x.test/f?q=p%c3%a9'],
+    ['k🔑y', 'url: http://x.test/p/k%F0%9F%94%91y'],
+    ['pa\\ss', 'url: http://x.test/p/pa/ss'],
+    // The link's address encoded the quote, and the snapshot then escaped the backslash.
+    ['${\\é"?(', String.raw`- /url: "http://x.test/p?q=${'$'}{\\%C3%A9%22?("`],
+  ])('redacts %s in an address: %s', (secret, line) => {
+    const mask = new SecretsMask();
+    mask.registerFrom('{{env.PW}}', { PW: secret });
+    expect(mask.mask(line)).toMatch(/^(?:url|- \/url): "?http:\/\/x\.test\/(?:p\/|[pf]\?q=)\[redacted PW\]"?$/);
+    expect(mask.nearMissedVariables()).toEqual([]);
+  });
+
+  it('still warns of an address in another case', () => {
+    const mask = new SecretsMask();
+    mask.registerFrom('{{env.PW}}', { PW: 'open "sesame' });
+    expect(mask.mask('/p?q=OPEN%20%22SESAME')).toBe('/p?q=[redacted PW]');
+    expect(mask.nearMissedVariables()).toEqual(['PW']);
+  });
+
+  it('names the variable whose value is on the page over one that prints like it', () => {
+    const mask = new SecretsMask();
+    mask.registerFrom('{{env.A}} {{env.B}}', { A: 'pa"ss', B: 'pa\\"ss' });
+    expect(mask.mask('- paragraph: pa\\"ss')).toBe('- paragraph: [redacted B]');
+  });
+
+  it.each<[Record<string, string>, string, string]>([
+    // As long as each other: the one the text is most like, in either order.
+    [{ A: 'corp/ana', B: 'corp\\ana' }, 'corp/ana', '[redacted A]'],
+    [{ B: 'corp\\ana', A: 'corp/ana' }, 'corp/ana', '[redacted A]'],
+    [{ A: 'a b', B: 'a+b' }, 'a+b', '[redacted B]'],
+    [{ A: 'a%20b', B: 'a b' }, '/p?q=a%20b', '/p?q=[redacted A]'],
+    [{ A: 'hunter two', B: 'HUNTER TWO' }, 'HUNTER TWO', '[redacted B]'],
+    // One inside the encoding of another.
+    [{ PIN: '4012', B: 'p@12' }, '?q=p%4012', '?q=[redacted B]'],
+    [{ A: 'a%20', B: 'a bc' }, '/p?q=a%20bc', '/p?q=[redacted B]'],
+    // Neither leaves a piece of the other, and a find that lost warns of nothing.
+    [{ A: 'abcdef', B: 'cd' }, 'abcdef', '[redacted A]'],
+    [{ A: 'xHUNTERx', B: 'hunter' }, 'xHUNTERx', '[redacted A]'],
+    // Alike in everything: the first registered.
+    [{ A: 'Hunter%20', B: 'Hunter ' }, 'Hunter%20', '[redacted A]'],
+    [{ A: 'a/"', B: 'a\\"' }, 'a/%22', '[redacted A]'],
+    [{ A: 'abcd', B: 'cdefg' }, 'x abcdefg y', 'x [redacted B] y'],
+    [{ A: 'ab', B: 'cd' }, 'abcd', '[redacted A][redacted B]'],
+    // A label is not searched again.
+    [{ A: 'one', B: 'redacted' }, 'one', '[redacted A]'],
+  ])('tells %j apart in %s', (env, text, expected) => {
+    const mask = new SecretsMask();
+    mask.registerFrom(Object.keys(env).map((name) => `{{env.${name}}}`).join(' '), env);
+    expect(mask.mask(text)).toBe(expected);
+    expect(mask.nearMissedVariables()).toEqual([]);
+  });
+
+  it('warns of a value the page only re-spaced', () => {
+    const mask = new SecretsMask();
+    mask.registerFrom('{{env.PW}}', { PW: 'open sesame' });
+    expect(mask.mask('open  sesame')).toBe('[redacted PW]');
+    expect(mask.nearMissedVariables()).toEqual(['PW']);
+  });
+
+  it.each(['%', '%2', '%25', '%2525', '\\', "'", '"', '+', ' +', '+ ', '\\/', '%5C', ' x'])(
+    'takes no longer on a page made for a secret of %j',
+    (piece) => {
+      const mask = new SecretsMask();
+      mask.registerFrom('{{env.PW}}', { PW: `${piece.repeat(20)}!` });
+      const pages = ['%', '%25', '%2525', '\\', "'", '+', '%20', '/', '%5C', piece].map((part) => part.repeat(4000));
+      const started = performance.now();
+      for (const page of pages) expect(mask.mask(page)).toBe(page);
+      expect(performance.now() - started).toBeLessThan(2000);
+    },
+  );
+
   it('records a near-miss by variable name, and only when the literal missed it', () => {
     const literal = new SecretsMask();
     literal.registerFrom('{{env.PROBE_SECRET}}', { PROBE_SECRET: 'HUNTER2' });

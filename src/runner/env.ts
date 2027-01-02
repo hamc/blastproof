@@ -56,6 +56,25 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/** How the snapshot prints text, one character at a time. */
+type Printed = (char: string) => string;
+
+const bare: Printed = (char) => char;
+const escaped: Printed = (char) => (char === '"' || char === '\\' ? `\\${char}` : char);
+
+/**
+ * The ways an accessibility snapshot prints a value (design
+ * mask-a-secret-the-snapshot-escaped, D1): as it is; with `"` and `\` escaped,
+ * in a name or in text YAML has to quote; and either of them with `'` doubled,
+ * in a name on a line YAML quotes whole, as it does one holding `: `. The first
+ * of those two is a name that starts and ends with `/`, which is not escaped.
+ */
+const PRINTED: readonly Printed[] = [bare, escaped, doubled(bare), doubled(escaped)];
+
+function doubled(print: Printed): Printed {
+  return (char) => (char === "'" ? "''" : print(char));
+}
+
 /**
  * The comparison the mask makes (design say-when-the-page-reformatted-a-secret,
  * D1): the value itself, case-insensitively, with each run of whitespace matched
@@ -66,8 +85,44 @@ function escapeRegExp(value: string): string {
  * recognise, and enumerating transforms would imply a completeness this cannot
  * have.
  */
-export function secretPattern(secret: string): RegExp {
-  return new RegExp(escapeRegExp(secret).replace(/\s+/g, '\\s+'), 'gi');
+export function secretPattern(secret: string, print: Printed = bare): RegExp {
+  return new RegExp(sourceOf(secret, print, '\\s+'), 'gi');
+}
+
+/** The comparison with the case and the spacing as supplied: what it finds, the application did not reformat. */
+function exactPattern(secret: string, print: Printed): RegExp {
+  return new RegExp(`^(?:${sourceOf(secret, print)})$`);
+}
+
+/**
+ * Each character as the snapshot prints it, or as an address encodes it (design
+ * mask-a-secret-in-an-address, D1). Which ones are encoded depends on the part
+ * of the address and on who wrote it, so any may be; and the snapshot escapes
+ * the address it shows, so both are decided for each character, never for the
+ * whole. Every alternative but a run of spaces has a fixed length, and no two
+ * match the same text, so the ways to match do not multiply along a page (D2).
+ */
+function sourceOf(secret: string, print: Printed, spaces?: string): string {
+  return secret.replace(/\s+|[^\sA-Za-z0-9]/gu, (run) => {
+    const encoded = [...run].map((char) => `(?:${addressForms(char).join('|')})`).join('');
+    return `(?:${/\s/.test(run) ? (spaces ?? run) : escapeRegExp(print(run))}|${encoded})`;
+  });
+}
+
+/** What the browser writes for a character in an address, beside the character. */
+function addressForms(char: string): string[] {
+  // One alternative for both cases of a hex digit: without regard to case, two
+  // would match the same text, and a run of them would double the paths each time.
+  const encoded = Buffer.from(char, 'utf8')
+    .toString('hex')
+    .replace(/../g, '%$&')
+    .replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`);
+  return [
+    encoded,
+    // A form sends a space as `+`, and a path turns `\` into `/`.
+    ...(char === ' ' ? ['\\+'] : []),
+    ...(char === '\\' ? ['/'] : []),
+  ];
 }
 
 /**
@@ -101,58 +156,92 @@ export function labelledVariables(text: string): string[] {
   return [...names];
 }
 
-/**
- * A value in every form an accessibility snapshot prints it in (design
- * mask-a-secret-the-snapshot-escaped, D1): as it is; with `"` and `\` escaped,
- * in a name or in text YAML has to quote; and either of them with `'` doubled,
- * in a name on a line YAML quotes whole, as it does one holding `: `. The first
- * of those two is a name that starts and ends with `/`, which is not escaped.
- */
-function asTheSnapshotPrints(value: string): string[] {
-  const escaped = value.replace(/["\\]/g, '\\$&');
-  return [value, escaped].flatMap((form) => [form, form.replace(/'/g, "''")]);
-}
-
 /** A registered value, the pattern that finds it and its label, built once per value. */
 interface CompiledSecret {
   value: string;
   pattern: RegExp;
+  exact: RegExp;
   label: string;
 }
 
-/** Longest first so a short secret never masks inside a longer one (e.g. `demo` inside `demo123`). */
 function compile(secrets: Iterable<string>, names?: ReadonlyMap<string, string>): CompiledSecret[] {
-  return [...secrets]
-    .filter(Boolean)
-    .sort((a, b) => b.length - a.length)
+  return [...secrets].filter(Boolean).flatMap((value) => {
+    const forms = new Map<string, Printed>();
+    for (const print of PRINTED) {
+      const form = [...value].map(print).join('');
+      if (!forms.has(form)) forms.set(form, print);
+    }
     // The label comes from the registered value, never from the text matched
     // (design D2): an uppercased echo and a percent-encoded URL are the same
     // secret, and must read as the same secret.
-    .map((value) => ({ value, pattern: secretPattern(value), label: redactionLabel(names?.get(value)) }));
+    const label = redactionLabel(names?.get(value));
+    return [...forms.values()].map((print) => ({
+      value,
+      pattern: secretPattern(value, print),
+      exact: exactPattern(value, print),
+      label,
+    }));
+  });
 }
 
+/** A secret's place in a text. */
+interface Found {
+  start: number;
+  end: number;
+  text: string;
+  /** 2 for the value as supplied, 1 for it printed or encoded, 0 for it in another case or spacing. */
+  likeness: 0 | 1 | 2;
+  secret: CompiledSecret;
+}
+
+/**
+ * Every secret is looked for in the text as it came, and what was found decides
+ * between two that overlap, never the order they are looked for in (design
+ * mask-a-secret-in-an-address, D4): the longer one, so `demo` never masks inside
+ * `demo123`, and of two as long the one the text is most like. What either
+ * covers is redacted.
+ */
 function maskCompiled(
   text: string,
   compiled: readonly CompiledSecret[],
   onNearMiss?: (secret: string, found: string) => void,
 ): string {
-  let masked = text;
-  for (const { value, pattern, label } of compiled) {
-    pattern.lastIndex = 0; // `g` regexes are stateful, and these are reused
-    masked = masked.replace(pattern, (found) => {
-      if (found !== value) onNearMiss?.(value, found);
-      return label;
-    });
+  const all: Found[] = [];
+  for (const secret of compiled) {
+    for (const match of text.matchAll(secret.pattern)) {
+      const found = match[0];
+      const likeness = found === secret.value ? 2 : secret.exact.test(found) ? 1 : 0;
+      all.push({ start: match.index, end: match.index + found.length, text: found, likeness, secret });
+    }
   }
-  return masked;
+  if (all.length === 0) return text;
+  all.sort((a, b) => a.start - b.start);
+
+  let masked = '';
+  let from = 0;
+  for (let i = 0; i < all.length; ) {
+    let best = all[i]!;
+    const { start } = best;
+    let { end } = best;
+    for (i++; i < all.length && all[i]!.start < end; i++) {
+      const other = all[i]!;
+      end = Math.max(end, other.end);
+      if (other.text.length > best.text.length || (other.text.length === best.text.length && other.likeness > best.likeness)) {
+        best = other;
+      }
+    }
+    if (best.likeness === 0) onNearMiss?.(best.secret.value, best.text);
+    masked += text.slice(from, start) + best.secret.label;
+    from = end;
+  }
+  return masked + text.slice(from);
 }
 
 /**
  * Replaces every occurrence of each secret value with an unnamed label,
  * `[redacted]`, having no names to give it — `SecretsMask` is what labels by
  * variable. Empty values are ignored. `onNearMiss` is called with the registered value whenever the text
- * replaced was not byte-identical to it — i.e. exactly where a literal,
- * case-sensitive comparison would have left the secret in the text.
+ * replaced differs from it in case or spacing — i.e. the application reformatted it.
  */
 export function maskSecrets(
   text: string,
@@ -190,21 +279,17 @@ export class SecretsMask {
   }
 
   /**
-   * Registers a value and the forms it takes on the way to a prompt. `navigate`
-   * reports a resolved URL, and `new URL()` percent-encodes — so a secret with a
-   * space stopped matching a literal search and passed through unmasked. The
-   * snapshot escapes too (`asTheSnapshotPrints`).
+   * Registers a value. The forms it takes on the way to a prompt, escaped by the
+   * snapshot and encoded in an address, are found by its patterns (`compile`).
    * This cannot cover every transform a page might apply; see the README.
    */
   add(value: string, name?: string): void {
     if (!value) return;
+    this.secrets.add(value);
     this.compiled = undefined;
-    for (const form of [value, encodeURIComponent(value)].flatMap(asTheSnapshotPrints)) {
-      this.secrets.add(form);
-      // First name wins: two variables holding the same value are the same secret,
-      // and a warning naming either one sends the reader to the same place.
-      if (name !== undefined && !this.names.has(form)) this.names.set(form, name);
-    }
+    // First name wins: two variables holding the same value are the same secret,
+    // and a warning naming either one sends the reader to the same place.
+    if (name !== undefined && !this.names.has(value)) this.names.set(value, name);
   }
 
   mask(text: string): string {

@@ -630,7 +630,7 @@ This requirement applies to setup steps on the same terms as ordinary ones, beca
 - **THEN** it is refused on the same terms, because the steps after it depend on the precondition it did not establish
 
 ### Requirement: The mask compares by normalization, not by byte equality
-The run-wide mask SHALL redact any occurrence of a registered value that matches it **case-insensitively, with runs of whitespace matched as runs of whitespace** — the same normalization this specification already applies when deciding whether a typed value came from the application. The literal and percent-encoded forms SHALL keep being redacted, so nothing masked today stops being masked. The forms the accessibility snapshot itself prints a value in, with `"` and `\` escaped and `'` doubled, SHALL be redacted too, and SHALL NOT count as a near-miss.
+The run-wide mask SHALL redact any occurrence of a registered value that matches it **case-insensitively, with runs of whitespace matched as runs of whitespace** — the same normalization this specification already applies when deciding whether a typed value came from the application. The literal and percent-encoded forms SHALL keep being redacted, so nothing masked today stops being masked. Any character of the value MAY be percent-encoded as UTF-8 where others are not, a space MAY be `+`, and a backslash MAY be `/`, since an address is written in all of these ways; none of them SHALL count as a near-miss. The forms the accessibility snapshot itself prints a value in, with `"` and `\` escaped and `'` doubled, SHALL be redacted too, and SHALL NOT count as a near-miss.
 
 No further normalization SHALL be applied, and no catalogue of application-side transforms SHALL be maintained. A value the application re-encodes, hashes or truncates produces a string this comparison cannot recognise, and that limit is stated rather than papered over.
 
@@ -655,6 +655,22 @@ The comparison SHALL be a property of the mask itself, so every channel it alrea
 #### Scenario: The snapshot's own escaping
 - **WHEN** a button is named by a registered value `pa"ss`, which the snapshot prints as `button "pa\"ss"`
 - **THEN** it reads `button "[redacted NAME]"`, and the run does not warn that the application reformatted the value
+
+#### Scenario: An address is no near-miss
+- **WHEN** a form sends a registered value `a b` and the address reads `/f?q=a+b`
+- **THEN** it reads `/f?q=[redacted NAME]`, and the run does not warn that the application reformatted the value
+
+#### Scenario: A page made to slow the mask
+- **WHEN** a page repeats the characters of a registered value, or their encodings, thousands of times without holding the value
+- **THEN** the time to mask it does not multiply with each repetition
+
+#### Scenario: Two values that both match
+- **WHEN** one variable holds `corp/ana`, another holds `corp\ana`, and the page shows `corp/ana`
+- **THEN** it is redacted under the name of the first, whichever was registered first
+
+#### Scenario: Two values that overlap
+- **WHEN** one registered value is found inside, or across the edge of, another found in the same text
+- **THEN** the label names the longer find, and everything either find covers is redacted
 
 ### Requirement: A near-miss is reported once, by variable name
 When the mask redacts an occurrence that its literal comparison alone would have missed, the run SHALL report it: the application returned that secret in a form differing from the value supplied, it was redacted, and a form this tool cannot recognise would not have been.
