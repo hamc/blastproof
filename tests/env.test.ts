@@ -166,6 +166,29 @@ describe('SecretsMask', () => {
     expect(spaced.mask('q=open%20sesame')).toBe('q=[redacted PHRASE]');
   });
 
+  // #245: each line as Chromium's snapshot printed it, measured.
+  it.each([
+    ['pa"ss', String.raw`- button "pa\"ss" [ref=e2]`],
+    ['pa"ss', '- paragraph [ref=e3]: pa"ss'],
+    ['pa\\ss', String.raw`- button "pa\\ss" [ref=e2]`],
+    ['pass\\', String.raw`- button "pass\\" [ref=e2]`],
+    ["pa'ss", `- 'button "Token: pa''ss" [ref=e2]'`],
+    ["a'", `- 'button "Key: a''" [ref=e2]'`],
+    [`pa's"s\\: x`, String.raw`- 'button "pa''s\"s\\: x" [ref=e2]'`],
+    [`pa's"s\\: x`, String.raw`- paragraph [ref=e3]: "pa's\"s\\: x"`],
+    ['pa"ss', String.raw`- paragraph [ref=e3]: "code: pa\"ss"`],
+  ])('redacts %s as the snapshot escapes it', (secret, line) => {
+    const mask = new SecretsMask();
+    mask.registerFrom('{{env.PW}}', { PW: secret });
+    const masked = mask.mask(line);
+    // The whole of it, and none of the line around it.
+    expect(masked.replace(/Token: |Key: |code: /, '')).toMatch(
+      /^- (?:'?button "\[redacted PW\]" \[ref=e2\]'?|paragraph \[ref=e3\]: "?\[redacted PW\]"?)$/,
+    );
+    // Our snapshot changed it, not the application.
+    expect(mask.nearMissedVariables()).toEqual([]);
+  });
+
   it('records a near-miss by variable name, and only when the literal missed it', () => {
     const literal = new SecretsMask();
     literal.registerFrom('{{env.PROBE_SECRET}}', { PROBE_SECRET: 'HUNTER2' });

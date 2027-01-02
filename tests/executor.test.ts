@@ -4198,14 +4198,14 @@ describe('a passing step is replayed (replay-the-actions-of-a-passing-step, #144
     expect(recorded.replay!.steps[0]!.actions).toEqual([{ action: 'click', role: 'button', name: 'Add note', changed: true }]);
   });
 
-  it('masks a saved name whose secret the snapshot printed escaped', async () => {
-    // The snapshot quotes a name, so a secret with a quote in it is printed
-    // escaped and the mask of the page does not see it; the line unquoted is
-    // the secret again.
+  it('shows the model, and saves, a name whose secret the snapshot printed escaped as its label', async () => {
+    // The snapshot prints a quote in a name escaped, and the mask knows that
+    // form (#245), so the model has only the label to name the button by.
     const mask = new SecretsMask();
     mask.add('pa"ss-w0rd', 'TOKEN');
     const page = new FakePage();
     page.visible.add('role:button|Copy pa"ss-w0rd');
+    const labelled = click('Copy [redacted TOKEN]');
     let clicks = 0;
     page.onClick = () => {
       clicks++;
@@ -4214,7 +4214,7 @@ describe('a passing step is replayed (replay-the-actions-of-a-passing-step, #144
     const result = await executeTest(
       page,
       makeTest({ steps: ['copy the token'] }),
-      baseOptions(scriptedBrain([click('Copy pa"ss-w0rd'), done]), {
+      baseOptions(scriptedBrain([{ ...labelled, target: { ...labelled.target, ref: refFor('button', 'Copy pa"ss-w0rd') } }, done]), {
         mask: (t) => mask.mask(t),
         snapshot: async () => `copied: ${clicks}`,
         replay: { saved: [] },
